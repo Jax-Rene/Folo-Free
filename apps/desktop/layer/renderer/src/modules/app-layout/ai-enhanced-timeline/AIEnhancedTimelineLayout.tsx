@@ -46,7 +46,8 @@ const AIEnhancedTimelineLayoutImpl = () => {
   // Compute derived values first
   const showEntryContentOnRight = showEntryDetailsColumn && hasSelectedEntry
   const isFixedPanelStyle = aiPanelStyle === AIChatPanelStyle.Fixed
-  const shouldShowFixedAI = isFixedPanelStyle && isAIPanelVisible
+  const shouldShowFixedAI =
+    import.meta.env.VITE_SELF_HOSTED !== "1" && isFixedPanelStyle && isAIPanelVisible
   const showEntryContentOnLeft = !showEntryDetailsColumn && hasSelectedEntry
   const shouldRenderRightColumn = showEntryDetailsColumn || shouldShowFixedAI
   const shouldShowEntryBorder = showEntryDetailsColumn || shouldShowFixedAI
@@ -317,7 +318,7 @@ const AIEnhancedTimelineLayoutImpl = () => {
           </div>
         </AppLayoutGridContainerProvider>
       </div>
-      {!shouldShowFixedAI && <AIIndicator />}
+      {import.meta.env.VITE_SELF_HOSTED !== "1" && !shouldShowFixedAI && <AIIndicator />}
     </div>
   )
 }

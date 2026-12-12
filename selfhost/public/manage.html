@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Folo Free · 订阅管理</title>
+    <link rel="stylesheet" href="/local/app.css" />
+    <script defer src="/local/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a href="/" class="brand"><img src="/icon.svg" width="30" alt="" />Folo Free</a
+        ><a href="/" class="back">返回阅读器 ↗</a><button id="logout">退出登录</button>
+      </nav>
+    </header>
+    <main>
+      <h1>订阅管理</h1>
+      <form id="add">
+        <input
+          type="url"
+          id="url"
+          aria-label="订阅地址"
+          required
+          placeholder="粘贴 RSS 或 Atom 地址"
+        /><input
+          id="category"
+          list="groups"
+          aria-label="分类"
+          maxlength="100"
+          placeholder="分类（可选）"
+        /><datalist id="groups"></datalist><button class="primary">＋ 添加订阅</button>
+      </form>
+      <section>
+        <div class="bar">
+          <h2 id="count">我的订阅</h2>
+          <button id="refresh">刷新全部</button><button id="import">导入 OPML</button
+          ><input id="file" type="file" hidden accept=".xml,.opml" /><a
+            class="button"
+            href="/subscriptions/export"
+            download
+            >导出 OPML</a
+          >
+        </div>
+        <output role="status"></output>
+        <div id="feeds"></div>
+      </section>
+      <footer><span id="ai"></span><span>仅在点击摘要或翻译时将文章发送给 DeepSeek。</span></footer>
+      <dialog>
+        <form id="edit">
+          <h2>编辑订阅</h2>
+          <label>名称<input id="name" required maxlength="200" /></label
+          ><label>分类<input id="group" list="groups" maxlength="100" /></label>
+          <div class="bar">
+            <button type="button" id="remove">取消订阅</button
+            ><button type="button" id="cancel">取消</button><button class="primary">保存</button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+  </body>
+</html>

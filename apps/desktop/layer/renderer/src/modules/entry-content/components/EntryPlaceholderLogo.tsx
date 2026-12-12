@@ -33,6 +33,18 @@ export const EntryPlaceholderLogo = () => {
     setAiTimelineEnabled((prev) => !prev)
   }, [setAiTimelineEnabled])
 
+  if (import.meta.env.VITE_SELF_HOSTED === "1") {
+    return (
+      <div className="flex flex-col items-center gap-3 text-text-secondary">
+        <i className="i-mgc-folo-bot-original size-14 text-text-tertiary" />
+        <span>Folo Free</span>
+        <a className="text-sm font-medium text-orange" href="/manage">
+          ＋ {t("local_manage")} RSS / OPML
+        </a>
+      </div>
+    )
+  }
+
   const buttons = [
     {
       label: t("entry_content.placeholder.summarize_timeline"),

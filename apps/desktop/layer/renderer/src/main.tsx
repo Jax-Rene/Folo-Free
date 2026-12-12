@@ -38,7 +38,7 @@ syncApiContext.provide(followApi.sync)
 
 initializeApp().finally(() => {
   import("./push-notification").then(({ registerWebPushNotifications }) => {
-    if (navigator.serviceWorker && WEB_BUILD) {
+    if (navigator.serviceWorker && WEB_BUILD && import.meta.env.VITE_SELF_HOSTED !== "1") {
       registerWebPushNotifications()
     }
   })

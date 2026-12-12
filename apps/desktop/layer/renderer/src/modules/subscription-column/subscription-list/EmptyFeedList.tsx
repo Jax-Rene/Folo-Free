@@ -16,6 +16,10 @@ export const EmptyFeedList = memo(({ onClick }: { onClick?: (e: React.MouseEvent
 
   const handleClick = (e: React.MouseEvent) => {
     stopPropagation(e)
+    if (import.meta.env.VITE_SELF_HOSTED === "1") {
+      window.location.assign("/manage")
+      return
+    }
     onClick?.(e)
 
     if (!isOnDiscoverPage) {

@@ -65,7 +65,7 @@ export const RootProviders: FC<PropsWithChildren> = ({ children }) => (
                     <LazyContextMenuProvider />
                     <LazyPopoverProvider />
                     <LazyExternalJumpInProvider />
-                    <LazyReloadPrompt />
+                    {import.meta.env.VITE_SELF_HOSTED !== "1" && <LazyReloadPrompt />}
                     {!IN_ELECTRON && <LazyPWAPrompt />}
                   </Suspense>
                   {/* <FocusableGuardProvider /> */}

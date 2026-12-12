@@ -104,6 +104,10 @@ followClient.addRequestInterceptor(async (ctx) => {
 
 followClient.addResponseInterceptor(async ({ response }) => {
   if (response.status === 401) {
+    if (import.meta.env.VITE_SELF_HOSTED === "1") {
+      window.location.replace("/login")
+      return response
+    }
     const authSessionToken = isElectronRuntime() ? getAuthSessionToken() : null
     const shouldPromptForLogin =
       response.url.includes("/better-auth/get-session") || (!whoami() && !authSessionToken)

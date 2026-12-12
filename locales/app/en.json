@@ -1,4 +1,11 @@
 {
+  "local_ai_error": "Request failed. Check your model and connection.",
+  "local_ai_setup": "Set DEEPSEEK_API_KEY on your server and restart.",
+  "local_cached": "Cached",
+  "local_manage": "Manage",
+  "local_summary": "Summarize",
+  "local_translation": "Translate",
+  "local_working": "Generating…",
   "activation.plan.description": "You are currently using the free plan. Start free trial to unlock more features.",
   "activation.plan.title": "Upgrade Plan (Free Trial)",
   "activation.plan.title_paid": "Your Plan",
