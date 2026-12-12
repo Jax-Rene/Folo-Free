@@ -57,8 +57,14 @@ export const SubscriptionColumnHeader = memo(() => {
         <ActionButton
           data-testid="subscription-discover-trigger"
           shortcut="$mod+T"
-          tooltip={t("words.discover")}
+          tooltip={
+            import.meta.env.VITE_SELF_HOSTED === "1" ? t("local_manage") : t("words.discover")
+          }
           onClick={() => {
+            if (import.meta.env.VITE_SELF_HOSTED === "1") {
+              window.location.assign("/manage")
+              return
+            }
             if (location.pathname !== "/discover") {
               navigate("/discover")
             }
@@ -67,6 +73,15 @@ export const SubscriptionColumnHeader = memo(() => {
           <i className="i-mgc-add-cute-re size-5 text-text-secondary" />
         </ActionButton>
 
+        {import.meta.env.VITE_SELF_HOSTED === "1" && (
+          <a
+            className="rounded-md bg-orange/10 px-2 py-1 text-xs font-medium text-orange"
+            href="/manage"
+            data-testid="local-manage"
+          >
+            {t("local_manage")}
+          </a>
+        )}
         <ProfileButton method="modal" animatedAvatar />
         <LayoutActionButton />
       </div>

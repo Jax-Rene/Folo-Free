@@ -1,0 +1,25 @@
+{
+  "name": "folo-free",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ipaddr.js": "2.5.0",
+    "pathe": "2.0.3",
+    "rss-parser": "3.13.0",
+    "sanitize-html": "2.18.2",
+    "saxes": "6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/sanitize-html": "2.16.2",
+    "typescript": "5.9.3"
+  }
+}

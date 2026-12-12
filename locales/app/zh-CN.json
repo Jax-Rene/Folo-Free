@@ -1,4 +1,11 @@
 {
+  "local_ai_error": "生成失败，请检查模型或网络后重试。",
+  "local_ai_setup": "请在服务器配置 DEEPSEEK_API_KEY 后重启。",
+  "local_cached": "已缓存",
+  "local_manage": "管理",
+  "local_summary": "摘要",
+  "local_translation": "翻译全文",
+  "local_working": "正在生成…",
   "activation.plan.description": "您当前正在使用免费版本。开启免费试用以解锁更多功能。",
   "activation.plan.title": "升级套餐（免费试用）",
   "activation.plan.title_paid": "我的方案",

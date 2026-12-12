@@ -1,0 +1,15 @@
+.git
+**/node_modules
+**/.env*
+**/out
+**/.turbo
+**/test-results
+**/*.sqlite*
+selfhost/data
+selfhost/screens
+selfhost/test
+**/*.tmp.*
+**/*.log
+**/*.pem
+**/*.key
+folo-backup

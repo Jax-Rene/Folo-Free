@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Folo Free · 登录</title>
+    <link rel="stylesheet" href="/local/app.css" />
+    <script defer src="/local/app.js"></script>
+  </head>
+  <body class="login">
+    <main>
+      <form id="login">
+        <div class="brand"><img src="/icon.svg" width="38" alt="" />Folo Free</div>
+        <h1>欢迎回来</h1>
+        <p>使用服务器密码登录你的私人阅读器。</p>
+        <label for="password">登录密码</label
+        ><input
+          id="password"
+          type="password"
+          required
+          autocomplete="current-password"
+          placeholder="输入密码"
+        />
+        <button class="primary">进入阅读器</button><output role="status"></output>
+      </form>
+    </main>
+  </body>
+</html>

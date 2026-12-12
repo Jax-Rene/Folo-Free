@@ -1,4 +1,11 @@
 {
+  "local_ai_error": "生成できません。モデルと接続を確認してください。",
+  "local_ai_setup": "サーバーで DEEPSEEK_API_KEY を設定し、再起動してください。",
+  "local_cached": "保存済み",
+  "local_manage": "管理",
+  "local_summary": "要約",
+  "local_translation": "全文翻訳",
+  "local_working": "生成中…",
   "activation.plan.description": "現在、無料プランを使用しています。無料トライアルを開始して、さらに多くの機能をアンロックしましょう。",
   "activation.plan.title": "プランのアップグレード（無料トライアル）",
   "activation.plan.title_paid": "現在のプラン",

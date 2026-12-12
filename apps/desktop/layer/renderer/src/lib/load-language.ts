@@ -84,7 +84,11 @@ export const loadLanguageAndApply = async (lang: string) => {
     } else {
       importFilePath = `/locales/${lang}.js`
     }
-    const res = await eval(`import('${importFilePath}')`)
+    const res = await (
+      import.meta.env.VITE_SELF_HOSTED === "1"
+        ? import(/* @vite-ignore */ importFilePath)
+        : eval(`import('${importFilePath}')`)
+    )
       .then((res: any) => res?.default || res)
       .catch(() => {
         toast.error(`${t("common:tips.load-lng-error")}: ${lang}`)

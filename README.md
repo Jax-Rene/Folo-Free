@@ -1,3 +1,9 @@
+# Folo Free
+
+单用户自托管的 Folo Web 分支，支持 SQLite、RSS / Atom、OPML、已读、收藏和自备 DeepSeek 密钥。首次运行 `sh selfhost/up.sh`，详见[部署、使用与测试](docs/self-hosted-web.md)。
+
+---
+
 <div align="center">
   <a href="https://folo.is">
     <img src="https://github.com/RSSNext/Folo/raw/refs/heads/dev/apps/desktop/layer/renderer/public/icon.svg" alt="Folo" width="80" height="80">

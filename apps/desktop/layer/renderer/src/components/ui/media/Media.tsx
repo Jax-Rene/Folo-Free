@@ -100,7 +100,7 @@ const MediaImpl: FC<MediaProps> = ({
       width: proxy?.width || 0,
       height: proxy?.height || 0,
       canUseProxy,
-      useProxy: !!proxy,
+      useProxy: !!proxy && import.meta.env.VITE_SELF_HOSTED !== "1",
       preferOrigin,
     })
   }, [src, proxy, preferOrigin, canUseProxy])

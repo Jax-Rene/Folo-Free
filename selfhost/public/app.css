@@ -1,0 +1,276 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #1e1e21);
+  --bg: light-dark(#f7f7f8, #151517);
+  --ink: light-dark(#202126, #f1f1f4);
+  --sub: light-dark(#70717a, #acadb7);
+  --line: light-dark(#e5e5e8, #35353b);
+  --orange: light-dark(#d94b17, #ff8c52);
+  font:
+    15px/1.55 system-ui,
+    "Noto Sans CJK SC",
+    sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+.button {
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 14px;
+  min-width: 0;
+}
+button,
+.button,
+a {
+  cursor: pointer;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: inherit;
+}
+button:hover,
+.button:hover {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.primary,
+.primary:hover {
+  background: #df501c;
+  border-color: #df501c;
+  color: white;
+  font-weight: 600;
+}
+input:focus {
+  outline: 2px solid #ff895c;
+  outline-offset: 1px;
+}
+header {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+nav,
+main {
+  max-width: 980px;
+  width: 92%;
+  margin: auto;
+}
+nav,
+.brand,
+.bar,
+.row,
+footer,
+#add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+nav {
+  height: 72px;
+}
+.brand {
+  font-size: 21px;
+  font-weight: 740;
+  letter-spacing: -0.8px;
+  margin-right: auto;
+}
+.back {
+  color: var(--orange);
+  margin-right: 12px;
+}
+h1 {
+  margin: 44px 0 20px;
+  font-size: 30px;
+  letter-spacing: -0.6px;
+}
+h2 {
+  font-size: 18px;
+  margin-right: auto;
+}
+form:not(#edit),
+#feeds,
+dialog {
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 4px #00000003;
+}
+#add {
+  padding: 16px;
+}
+#add > * {
+  padding: 11px 15px;
+}
+#category {
+  width: 22%;
+}
+#url {
+  flex: 1;
+}
+.bar {
+  margin: 36px 0 16px;
+  flex-wrap: wrap;
+}
+.row {
+  gap: 14px;
+  padding: 19px 22px;
+  border-top: 1px solid var(--line);
+}
+.row:first-child {
+  border: 0;
+}
+.row div {
+  flex: 1;
+  min-width: 0;
+}
+.row strong,
+.row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+small,
+p,
+footer {
+  color: var(--sub);
+}
+.row span {
+  background: var(--bg);
+  border-radius: 6px;
+  font-size: 13px;
+  padding: 4px 9px;
+  max-width: 24%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row em {
+  font-size: 14px;
+  font-style: normal;
+  color: var(--orange);
+  min-width: 70px;
+  text-align: right;
+}
+footer {
+  margin: 22px 0;
+  font-size: 13px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+footer span:first-child {
+  font-weight: 600;
+}
+output:not(:empty) {
+  display: block;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  color: var(--orange);
+  font-size: 14px;
+}
+dialog {
+  width: min(92%, 440px);
+  color: inherit;
+  padding: 28px;
+}
+dialog::backdrop {
+  background: #14131e66;
+}
+dialog .bar {
+  margin-bottom: 0;
+}
+#remove {
+  color: #e04937;
+  margin-right: auto;
+}
+label {
+  display: block;
+  margin: 24px 0 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+label input,
+.login input,
+.login button {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+}
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at top, #ff874321, transparent 58%);
+}
+.login main {
+  max-width: 410px;
+}
+.login form {
+  padding: 40px;
+  box-shadow: 0 14px 55px #4325100c;
+}
+.login h1 {
+  margin: 32px 0 6px;
+  font-size: 26px;
+}
+.login button {
+  margin-top: 20px;
+}
+@media (max-width: 700px) {
+  #add {
+    flex-wrap: wrap;
+  }
+  #url {
+    flex-basis: 100%;
+  }
+  #category {
+    flex: 1;
+  }
+  .row {
+    padding: 14px 10px;
+    gap: 8px;
+  }
+  .row img,
+  .row span {
+    display: none;
+  }
+  .row em {
+    min-width: 0;
+  }
+  .bar h2 {
+    width: 100%;
+  }
+  nav {
+    gap: 6px;
+  }
+  .brand {
+    font-size: 18px;
+  }
+  .back {
+    margin-right: 2px;
+  }
+  button,
+  .button {
+    padding: 7px 9px;
+  }
+}
