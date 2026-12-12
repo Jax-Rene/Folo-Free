@@ -1,0 +1,263 @@
+const $ = (selector) => document.querySelector(selector)
+const dialog = $("dialog")
+const list = $("#list")
+const source = $("#source")
+const statusBox = $("#status")
+const pageSize = 30
+let filter = "all"
+let cursor
+let generation = 0
+let current
+let aiRequest
+async function request(path, method = "GET", body) {
+  const res = await fetch(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) location.replace("/login")
+  if (!res.ok)
+    throw new Error(res.status === 503 ? "请先在服务器配置 DeepSeek 密钥。" : "请求失败，请重试。")
+  const json = await res.json()
+  return json.data ?? json
+}
+function showError(e) {
+  statusBox.textContent = e.message
+}
+function meta(row) {
+  const date = new Date(row.entries.publishedAt)
+  return [
+    row.feeds.title,
+    date.toLocaleDateString("zh-CN", { month: "short", day: "numeric" }),
+    row.collections && "★ 已收藏",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+function element(tag, text, cls) {
+  const el = document.createElement(tag)
+  el.textContent = text
+  if (cls) el.className = cls
+  return el
+}
+function render(row) {
+  const button = element("button", "", "item")
+  button.classList.toggle("seen", row.read)
+  button.append(
+    element("span", meta(row), "meta"),
+    element("strong", row.entries.title),
+    element("span", row.entries.description, "preview"),
+  )
+  button.onclick = async () => {
+    button.disabled = true
+    try {
+      const item = await request("/entries?id=" + encodeURIComponent(row.entries.id))
+      if (!button.isConnected) return
+      current = { item, button }
+      $("#byline").textContent = meta(item)
+      $("h1").textContent = item.entries.title
+      // Only the server-sanitized feed body is HTML. Other fields use textContent.
+      $("#content").innerHTML = item.entries.content
+      $("#original").href = item.entries.url
+      $("output").textContent = ""
+      $("#abstract").textContent = ""
+      $("#translated-title").textContent = ""
+      for (const button of aiButtons) button.setAttribute("aria-pressed", "false")
+      loadLanguages()
+      controls()
+      history.pushState({ article: true }, "", "#article")
+      dialog.showModal()
+      dialog.scrollTop = 0
+      if (!item.read) await mark(current, true)
+    } catch (e) {
+      if (dialog.open) $("output").textContent = e.message
+      else showError(e)
+    } finally {
+      button.disabled = false
+    }
+  }
+  return button
+}
+async function load(append = false) {
+  const version = ++generation
+  if (!append) {
+    cursor = undefined
+    list.replaceChildren()
+  }
+  $("#more").hidden = true
+  statusBox.textContent = "正在读取…"
+  const query = { limit: pageSize, feedId: source.value || undefined, publishedAfter: cursor }
+  if (filter === "unread") query.read = false
+  if (filter === "saved") query.isCollection = true
+  const rows = await request("/entries", "POST", query)
+  if (version !== generation) return
+  list.append(...rows.map(render))
+  statusBox.textContent = list.children.length || !$("#empty").hidden ? "" : "暂无文章"
+  const last = rows.at(-1)
+  if (last) cursor = filter === "saved" ? last.collections.createdAt : last.entries.publishedAt
+  $("#more").hidden = rows.length < pageSize
+}
+async function init() {
+  const { feeds } = await request("/local/state")
+  $("#empty").hidden = feeds.length > 0
+  const selected = source.value
+  source.options.length = 1
+  for (const feed of feeds)
+    source.add(new Option([feed.category, feed.title].filter(Boolean).join(" / "), feed.id))
+  source.value = feeds.some((f) => String(f.id) === selected) ? selected : ""
+  await load()
+}
+function controls() {
+  const { item } = current
+  $("#read").textContent = item.read ? "标为未读" : "标为已读"
+  $("#save").textContent = item.collections ? "★ 已收藏" : "☆ 收藏"
+  $("#save").setAttribute("aria-pressed", String(!!item.collections))
+}
+async function mark(target, read) {
+  const id = target.item.entries.id
+  $("#read").disabled = true
+  try {
+    await request("/reads", read ? "POST" : "DELETE", read ? { entryIds: [id] } : { id })
+    target.item.read = read
+    if (current === target) controls()
+  } finally {
+    $("#read").disabled = false
+  }
+}
+$("#read").onclick = () =>
+  mark(current, !current.item.read).catch((e) => {
+    $("output").textContent = e.message
+  })
+$("#save").onclick = async () => {
+  const target = current
+  $("#save").disabled = true
+  try {
+    const item = target.item
+    await request("/collections", item.collections ? "DELETE" : "POST", { id: item.entries.id })
+    item.collections = item.collections ? undefined : { createdAt: new Date().toISOString() }
+    if (current === target) controls()
+  } catch (e) {
+    $("output").textContent = e.message
+  } finally {
+    $("#save").disabled = false
+  }
+}
+const aiButtons = document.querySelectorAll("[data-ai]")
+function disableAI(disabled) {
+  for (const control of document.querySelectorAll(".actions button, .actions select"))
+    control.disabled = disabled
+}
+function resetAI(button) {
+  button.setAttribute("aria-pressed", "false")
+  if (button.dataset.ai === "summary") $("#abstract").textContent = ""
+  else {
+    $("#translated-title").textContent = ""
+    $("#content").innerHTML = current.item.entries.content
+  }
+}
+async function loadLanguages() {
+  const target = current
+  disableAI(true)
+  try {
+    const { languages, preferences } = await request("/local/ai-languages")
+    if (current !== target) return
+    for (const button of aiButtons) {
+      const action = button.dataset.ai
+      const select = $("#" + action)
+      select.replaceChildren(new Option("默认简中", ""))
+      for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code))
+      select.value = preferences[action]
+      select.onchange = async () => {
+        disableAI(true)
+        $("output").textContent = ""
+        try {
+          const value = select.value
+          await request("/local/ai-languages", "PATCH", { action, language: value })
+          if (target !== current) return
+          preferences[action] = value
+          resetAI(button)
+        } catch (e) {
+          if (target !== current) return
+          select.value = preferences[action]
+          $("output").textContent = e.message
+        } finally {
+          if (target === current) disableAI(false)
+        }
+      }
+    }
+    disableAI(false)
+  } catch (e) {
+    if (target === current) $("output").textContent = e.message
+  }
+}
+for (const button of aiButtons) {
+  button.onclick = async () => {
+    $("output").textContent = ""
+    if (button.getAttribute("aria-pressed") === "true") return resetAI(button)
+    aiRequest = new AbortController()
+    const signal = aiRequest.signal
+    const action = button.dataset.ai
+    disableAI(true)
+    $("output").textContent = "正在生成…"
+    try {
+      const result = await request("/local/ai", "POST", {
+        id: current.item.entries.id,
+        action,
+        language: $("#" + action).value || "zh-CN",
+      })
+      if (signal.aborted) return
+      $("output").textContent = ""
+      if (action === "summary") $("#abstract").textContent = result.text
+      else {
+        $("#translated-title").textContent = result.title
+        // Server combines sanitized article markup with escaped plain-text translations.
+        $("#content").innerHTML = result.html
+      }
+      button.setAttribute("aria-pressed", "true")
+    } catch (e) {
+      if (!signal.aborted) $("output").textContent = e.message
+    } finally {
+      if (!signal.aborted) disableAI(false)
+    }
+  }
+}
+$("#back").onclick = () => history.back()
+dialog.oncancel = (e) => {
+  e.preventDefault()
+  history.back()
+}
+window.onpopstate = () => {
+  if (!dialog.open) return
+  aiRequest?.abort()
+  dialog.close()
+  const { button, item } = current
+  if ((filter === "unread" && item.read) || (filter === "saved" && !item.collections))
+    button.remove()
+  else button.replaceWith(render(item))
+  if (!list.children.length) load().catch(showError)
+}
+if (location.hash === "#article") history.replaceState(null, "", location.pathname)
+for (const button of document.querySelectorAll("[data-filter]")) {
+  button.onclick = () => {
+    filter = button.dataset.filter
+    for (const b of document.querySelectorAll("[data-filter]"))
+      b.setAttribute("aria-pressed", String(b === button))
+    load().catch(showError)
+  }
+}
+source.onchange = () => load().catch(showError)
+$("#more").onclick = () => load(true).catch(showError)
+$("#refresh").onclick = async () => {
+  $("#refresh").disabled = true
+  statusBox.textContent = "正在刷新订阅…"
+  try {
+    const result = await request("/local/refresh", "POST", {})
+    await init()
+    if (result.failed.length) statusBox.textContent = result.failed.length + " 个订阅源更新失败"
+  } catch (e) {
+    showError(e)
+  } finally {
+    $("#refresh").disabled = false
+  }
+}
+init().catch(showError)

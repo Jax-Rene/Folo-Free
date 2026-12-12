@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Folo Free · 阅读</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+    <link rel="stylesheet" href="/local/mobile.css" />
+    <script defer src="/local/mobile.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a class="brand" href="/mobile"
+          ><img src="/icon.svg" width="29" height="29" alt="" />Folo Free</a
+        >
+        <button id="refresh">刷新</button>
+        <a class="manage" href="/manage">管理订阅</a>
+      </header>
+      <nav aria-label="阅读筛选">
+        <button data-filter="all" aria-pressed="true">全部</button>
+        <button data-filter="unread" aria-pressed="false">未读</button>
+        <button data-filter="saved" aria-pressed="false">收藏</button>
+        <select id="source" aria-label="选择订阅源">
+          <option value="">全部订阅源</option>
+        </select>
+      </nav>
+      <p role="status" id="status">正在读取…</p>
+      <div id="list"></div>
+      <div id="empty" hidden>
+        <img src="/icon.svg" alt="" width="52" height="52" />
+        <h2>添加你的第一个订阅</h2>
+        <p>粘贴 RSS 地址，或从其他阅读器导入 OPML。</p>
+        <a class="cta" href="/manage">添加或导入订阅</a>
+      </div>
+      <button id="more" hidden>加载更多</button>
+    </main>
+    <dialog aria-label="文章">
+      <header>
+        <button id="back">‹ 返回</button>
+        <button id="read"></button>
+        <button id="save"></button>
+      </header>
+      <article>
+        <p id="byline"></p>
+        <h1></h1>
+        <div id="translated-title" dir="auto"></div>
+        <div class="actions">
+          <div>
+            <button data-ai="summary" disabled>摘要</button>
+            <select id="summary" aria-label="摘要语言" disabled></select>
+          </div>
+          <div>
+            <button data-ai="translation" disabled>对照翻译</button>
+            <select id="translation" aria-label="翻译语言" disabled></select>
+          </div>
+        </div>
+        <output role="status"></output>
+        <div id="abstract" dir="auto"></div>
+        <div id="content"></div>
+        <a id="original" target="_blank" rel="noopener noreferrer">阅读原文 ↗</a>
+      </article>
+    </dialog>
+  </body>
+</html>

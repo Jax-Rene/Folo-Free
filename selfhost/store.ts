@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 
 import type { Outline } from "./feeds.ts"
-import { download, parseFeed, Problem, publicUrl } from "./feeds.ts"
+import { download, Problem, publicUrl, readFeed } from "./feeds.ts"
 
 export type Feed = Outline & {
   id: number
@@ -180,8 +180,7 @@ export class Store {
     }
   }
   async load(row: Outline, existing?: Feed) {
-    const response = await this.fetchSource(row.url)
-    const parsed = await parseFeed(response.bytes.toString("utf8"), response.url)
+    const parsed = await readFeed(row.url, this.fetchSource)
     return this.transaction(() => {
       const time = now()
       const id =

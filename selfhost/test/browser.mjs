@@ -37,7 +37,7 @@ const store = new Store(join(dir, "reader.sqlite"), async (url) => {
     url
   }</link><item><guid>first</guid><title>${
     title
-  } · A test article</title><description>Reading an RSS article from a local test feed.</description></item></channel></rss>`
+  } · A test article</title><description><![CDATA[<p>清晨的第一班渡轮离开了码头，海面还很平静。</p><p>我们沿着<a href="https://example.org/map">海岸线</a>往北走，看见一座白色灯塔。</p><pre><code>const distance = 12</code></pre>]]></description></item></channel></rss>`
   return {
     url,
     type: "text/xml",
@@ -54,12 +54,22 @@ const server = createApp(store, {
     const req = JSON.parse(options.body)
     calls++
     const summary = req.messages[0].content.startsWith("Summarize")
-    const sample = summary
+    const examples = [
+      "A morning by the sea",
+      "The first ferry left the pier at dawn. The sea was still calm.",
+      "We walked north along the coast and saw a white lighthouse.",
+    ]
+    const content = summary
       ? "这是用于验证摘要展示和缓存的测试响应。"
-      : "这是用于验证翻译展示的测试响应。"
-    return Response.json({
-      choices: [{ message: { content: `【模拟响应 · 未调用真实 DeepSeek】\n${sample}` } }],
-    })
+      : JSON.stringify(
+          Object.fromEntries(
+            Object.keys(JSON.parse(req.messages[1].content)).map((id, i) => [
+              id,
+              examples[i] || "Translated paragraph",
+            ]),
+          ),
+        )
+    return Response.json({ choices: [{ message: { content } }] })
   },
 })
 server.listen(0, "127.0.0.1")
@@ -147,6 +157,8 @@ try {
   await expect.poll(() => store.list({ isCollection: true }).length).toBe(1)
   await shot("03-reader")
   console.log("PASS read + star")
+  await page.getByTestId("local-summary-language").selectOption("zh-CN")
+  await page.getByTestId("local-translation-language").selectOption("en")
   await page.getByTestId("local-summary").click()
   await expect(page.getByText(/验证摘要展示/)).toBeVisible()
   await page.getByTestId("local-summary").click()
@@ -155,10 +167,21 @@ try {
   assert.equal(calls, 1)
   await shot("04-summary-mock")
   await page.getByTestId("local-translation").click()
-  await expect(page.getByText(/验证翻译展示/)).toBeVisible()
+  await expect(page.getByText("A morning by the sea")).toBeVisible()
+  const paired = page.locator('article span[lang="en"][dir="auto"]')
+  if (!captures) {
+    await expect(paired).toHaveCount(2)
+    await expect(paired.first()).toHaveCSS("display", "block")
+    await expect(paired.first().locator("..")).toContainText("清晨的第一班")
+    await expect(paired.nth(1).locator("..")).toContainText("白色灯塔")
+    await expect(page.getByText(/验证摘要展示/)).toBeVisible()
+  }
   assert.ok(calls >= 2)
   await shot("05-translation-mock")
-  console.log("PASS AI mock summary + cache + translation")
+  await page.getByTestId("local-translation").click()
+  await expect(paired).toHaveCount(0)
+  await expect(page.getByText(/验证摘要展示/)).toBeVisible()
+  console.log("PASS AI mock summary + cache + paired translation")
   await page.reload()
   await page.getByTestId("local-summary").waitFor()
   await page
@@ -169,6 +192,23 @@ try {
   await expect(page.getByTestId("local-summary")).toBeVisible()
   await expect.poll(() => store.list({ isCollection: true }).length).toBe(1)
   await shot("06-starred")
+  await expect(page.getByTestId("local-translation-language")).toHaveValue("en")
+  if (!captures) {
+    const mobile = await context.newPage()
+    await mobile.setViewportSize({ width: 390, height: 844 })
+    await mobile.goto(`${origin}/mobile`)
+    await mobile.locator(".item").first().click()
+    await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
+    await expect(mobile.locator("#translation")).toHaveValue("en")
+    await mobile.locator("[data-ai=translation]").click()
+    await expect(mobile.locator("#content p span[lang=en]")).toHaveCount(2)
+    await mobile.screenshot({ path: join(screens, "07-mobile.png") })
+    await mobile.locator("#translation").selectOption("ja")
+    await expect(mobile.locator("#content span[lang]")).toHaveCount(0)
+    await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
+    await mobile.close()
+    console.log("PASS mobile translation + independent language preferences")
+  }
   await page.getByTestId("local-manage").click()
   await page.locator("#logout").click()
   await page.locator("#password").waitFor()

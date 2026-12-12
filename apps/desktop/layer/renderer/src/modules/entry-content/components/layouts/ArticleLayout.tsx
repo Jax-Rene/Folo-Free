@@ -28,6 +28,7 @@ import { EntryRenderError } from "../entry-content/EntryRenderError"
 import { ReadabilityNotice } from "../entry-content/ReadabilityNotice"
 import { EntryAttachments } from "../EntryAttachments"
 import { EntryTitle } from "../EntryTitle"
+import type { BilingualArticle } from "../LocalAI"
 import { LocalAI } from "../LocalAI"
 import { getArticleRendererContent } from "./content-selection"
 import { MediaTranscript, TranscriptToggle, useTranscription } from "./shared"
@@ -51,6 +52,8 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
   const [showTranscript, setShowTranscript] = useState(false)
 
   const { content } = useEntryContent(entryId)
+  const [translated, setTranslated] = useState<BilingualArticle>()
+  const bilingual = translated?.id === entryId ? translated : undefined
   const savedCustomCSS = useUISettingKey("customCSS")
   const customCSSPreview = useAtomValue(customCSSPreviewAtom)
   const customCSS = customCSSPreview ?? savedCustomCSS
@@ -67,7 +70,12 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
 
   return (
     <div className={cn(readableContentMaxWidthClassName, "mx-auto mt-1 px-4")}>
-      <EntryTitle entryId={entryId} compact={compact} containerClassName="mt-12 print:mt-6" />
+      <EntryTitle
+        entryId={entryId}
+        localTitle={bilingual?.title}
+        compact={compact}
+        containerClassName="mt-12 print:mt-6"
+      />
 
       <ArticleAudioPlayer entryId={entryId} />
 
@@ -81,7 +89,7 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
       <WrappedElementProvider boundingDetection>
         <div className="mx-auto mb-32 mt-6 max-w-full cursor-auto text-[0.94rem]">
           {import.meta.env.VITE_SELF_HOSTED === "1" ? (
-            <LocalAI key={entryId} entryId={entryId} />
+            <LocalAI key={entryId} entryId={entryId} onTranslation={setTranslated} />
           ) : (
             shouldShowAISummary && <AISummary entryId={entryId} />
           )}
@@ -96,6 +104,13 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
               />
             ) : (
               <ShadowDOM injectHostStyles={!isInbox}>
+                {bilingual && (
+                  <MemoedDangerousHTMLStyle>
+                    {
+                      "article span[lang][dir=auto] { display:block; margin: .35em 0 .75em; opacity: .82; font-weight: 400; line-height: 1.7; }"
+                    }
+                  </MemoedDangerousHTMLStyle>
+                )}
                 {!!customCSS && <MemoedDangerousHTMLStyle>{customCSS}</MemoedDangerousHTMLStyle>}
 
                 <Renderer
@@ -103,7 +118,7 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
                   view={FeedViewType.Articles}
                   feedId={feed?.id || ""}
                   noMedia={noMedia}
-                  content={content}
+                  content={bilingual?.html ?? content}
                   translation={translation}
                 />
               </ShadowDOM>

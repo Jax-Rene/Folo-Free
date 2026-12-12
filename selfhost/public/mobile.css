@@ -1,0 +1,270 @@
+:root {
+  font:
+    16px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    "Noto Sans CJK SC",
+    sans-serif;
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #18181b);
+  --ink: light-dark(#1e1e22, #f3f3f6);
+  --sub: light-dark(#6b6b73, #aaaab3);
+  --line: light-dark(#eaeaec, #333338);
+  --accent: light-dark(#c94309, #ff955d);
+  --tint: light-dark(#fff1e8, #39281e);
+  background: var(--paper);
+  color: var(--ink);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p,
+dialog {
+  margin: 0;
+}
+a,
+button,
+select {
+  touch-action: manipulation;
+  color: inherit;
+  font: inherit;
+  background: none;
+  text-decoration: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+button,
+select,
+header a {
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+}
+button:disabled {
+  opacity: 0.6;
+}
+main,
+article,
+dialog header {
+  margin: auto;
+  width: min(100%, 700px);
+  padding: 0 18px calc(32px + env(safe-area-inset-bottom));
+}
+header,
+nav,
+.actions,
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+header,
+dialog header {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding-top: calc(8px + env(safe-area-inset-top));
+  padding-bottom: 8px;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+}
+.brand,
+#back {
+  margin-right: auto;
+  font-size: 19px;
+  font-weight: 750;
+  gap: 8px;
+}
+.manage {
+  display: flex;
+  align-items: center;
+}
+.manage,
+#save[aria-pressed="true"],
+#original,
+article a {
+  color: var(--accent);
+}
+nav {
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+nav button,
+.actions button {
+  min-width: 50px;
+  padding: 0 10px;
+  border-radius: 12px;
+}
+button[aria-pressed="true"],
+.actions button {
+  color: var(--accent);
+  background: var(--tint);
+}
+select {
+  min-width: 0;
+  max-width: 42%;
+  margin-left: auto;
+  text-overflow: ellipsis;
+}
+#status,
+#byline,
+small,
+#empty p,
+.meta,
+.preview {
+  color: var(--sub);
+  font-size: 13px;
+}
+#status:not(:empty) {
+  margin: 16px 0;
+}
+#empty {
+  padding: 16vh 0 0;
+  text-align: center;
+}
+#empty h2 {
+  font-size: 21px;
+  margin: 16px 0 6px;
+}
+.cta {
+  display: inline-block;
+  padding: 10px 20px;
+  border-radius: 12px;
+  color: #fff;
+  background: #d64a0a;
+  margin-top: 22px;
+  font-weight: 600;
+}
+#more {
+  width: 100%;
+  color: var(--accent);
+}
+.item {
+  display: block;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.meta,
+.preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 400;
+}
+.meta {
+  -webkit-line-clamp: 1;
+}
+.item strong {
+  display: block;
+  font-size: 18px;
+  line-height: 1.4;
+  margin: 5px 0;
+}
+.item.seen strong {
+  color: var(--sub);
+  font-weight: 500;
+}
+.item:not(.seen) .meta::before {
+  content: "";
+  display: inline-block;
+  background: #ff6b22;
+  width: 7px;
+  height: 7px;
+  margin: 0 6px 2px 0;
+  border-radius: 50%;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+dialog {
+  background: var(--paper);
+  color: inherit;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  overscroll-behavior: contain;
+}
+article {
+  padding-top: 22px;
+  font-size: 17px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 25px;
+  line-height: 1.35;
+  margin: 6px 0 18px;
+}
+.actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.actions > div {
+  display: flex;
+  align-items: center;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.actions select {
+  width: 7em;
+  max-width: none;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+  font-size: 13px;
+}
+.actions button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+#translated-title:not(:empty) {
+  margin: -10px 0 18px;
+  color: var(--sub);
+  font-size: 20px;
+  line-height: 1.4;
+}
+#content span[lang][dir="auto"] {
+  display: block;
+  margin: 0.35em 0 0.75em;
+  opacity: 0.82;
+  font-weight: 400;
+  line-height: 1.7;
+}
+#abstract:not(:empty),
+output:not(:empty) {
+  display: block;
+  background: var(--tint);
+  font-size: 16px;
+  border-radius: 12px;
+  padding: 14px;
+  margin: 15px 0;
+  white-space: pre-wrap;
+}
+#content p,
+#content figure {
+  margin: 1em 0;
+}
+#content img {
+  max-width: 100%;
+  height: auto;
+}
+#content pre,
+#content table {
+  display: block;
+  overflow: auto;
+}
+#original {
+  display: inline-block;
+  margin: 20px 0;
+}
