@@ -57,6 +57,23 @@ const outline = (r: Record<string, unknown>): Outline => ({
   title: str(r.title),
   category: str(r.category),
 })
+const languages = {
+  "zh-CN": "简体中文",
+  "zh-TW": "繁體中文",
+  en: "English",
+  ja: "日本語",
+  ko: "한국어",
+  fr: "Français",
+  de: "Deutsch",
+  es: "Español",
+  it: "Italiano",
+  pt: "Português",
+  ru: "Русский",
+  ar: "العربية",
+  th: "ไทย",
+  vi: "Tiếng Việt",
+  id: "Bahasa Indonesia",
+}
 const lifetime = 7 * 86400
 type Config = {
   password: string
@@ -178,6 +195,8 @@ export function createApp(store: Store, config: Config) {
     }
     const html = method === "GET" && req.headers.accept?.includes("text/html")
     if (!signedIn) return html ? redirect("/login") : json({ message: "Sign in required" }, 401)
+    if (route === "GET /local/mobile.css" || route === "GET /local/mobile.js")
+      return file(res, local, path.slice(6))
     if (route === "GET /manage") return file(res, local, "/manage.html")
     if (route === "GET /subscriptions/export") {
       res.writeHead(200, {
@@ -208,6 +227,12 @@ export function createApp(store: Store, config: Config) {
       res.writeHead(200, { "Content-Type": result.type, "Cache-Control": "private, max-age=3600" })
       return res.end(result.bytes)
     }
+    // Upstream sends narrow screens to the official app stores.
+    if (
+      route === "GET /mobile" ||
+      (html && /Android|iPhone|iPod|Mobile/i.test(req.headers["user-agent"] || ""))
+    )
+      return file(res, local, "/mobile.html")
     if (html) return file(res, web, "/index.html")
     const raw = method === "GET" ? Buffer.alloc(0) : await payload(req)
     if (route === "POST /subscriptions/parse-opml")
@@ -278,7 +303,7 @@ export function createApp(store: Store, config: Config) {
       case "GET /settings": {
         const settings: Record<string, unknown> = {},
           updated: Record<string, string> = {}
-        for (const row of db.prepare("SELECT * FROM settings").all()) {
+        for (const row of db.prepare("SELECT * FROM settings WHERE tab != 'local-ai'").all()) {
           settings[String(row.tab)] = JSON.parse(String(row.payload))
           updated[String(row.tab)] = String(row.updated)
         }
@@ -393,8 +418,31 @@ export function createApp(store: Store, config: Config) {
           id,
         )
         return ok()
-      case "POST /local/ai":
-        return json(await ai(id, str(b.action), str(b.language) || "zh-CN"))
+      case "GET /local/ai-languages":
+      case "PATCH /local/ai-languages": {
+        const row = db.prepare("SELECT payload FROM settings WHERE tab='local-ai'").get()
+        const preferences = row ? JSON.parse(String(row.payload)) : { summary: "", translation: "" }
+        if (method === "PATCH") {
+          const { action, language } = b
+          if (
+            (action !== "summary" && action !== "translation") ||
+            typeof language !== "string" ||
+            (language !== "" && !Object.hasOwn(languages, language))
+          )
+            throw new Problem(400, "Invalid language preference")
+          preferences[action] = language
+          db.prepare("INSERT OR REPLACE INTO settings VALUES(?,?,?)").run(
+            "local-ai",
+            JSON.stringify(preferences),
+            now(),
+          )
+        }
+        return json({ languages, preferences })
+      }
+      case "POST /local/ai": {
+        const result = await ai(id, str(b.action), str(b.language) || "zh-CN")
+        return json("html" in result ? { ...result, html: localImages(result.html) } : result)
+      }
       default:
         throw new Problem(404, "Unknown endpoint")
     }

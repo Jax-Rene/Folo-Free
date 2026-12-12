@@ -23,6 +23,7 @@ import { EntryReadHistory } from "./entry-read-history"
 
 interface EntryLinkProps {
   entryId: string
+  localTitle?: string
   compact?: boolean
   containerClassName?: string
   noRecentReader?: boolean
@@ -30,6 +31,7 @@ interface EntryLinkProps {
 
 export const EntryTitle = ({
   entryId,
+  localTitle,
   compact,
   containerClassName,
   noRecentReader,
@@ -137,6 +139,14 @@ export const EntryTitle = ({
             inline={false}
           />
         </LinkTarget>
+        {localTitle && (
+          <div
+            dir="auto"
+            className="select-text text-xl font-medium leading-snug text-text-secondary"
+          >
+            {localTitle}
+          </div>
+        )}
 
         {/* Meta Information with improved layout */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">

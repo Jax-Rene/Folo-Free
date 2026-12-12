@@ -7,6 +7,7 @@ import { test } from "node:test"
 import { join } from "pathe"
 
 import { createAI } from "../ai.ts"
+import { segmentArticle, translateBlocks } from "../bilingual.ts"
 import { exportOpml, parseFeed, parseOpml, publicUrl, validAddress } from "../feeds.ts"
 import { createApp } from "../server.ts"
 import { Store } from "../store.ts"
@@ -35,10 +36,16 @@ async function start(t: TestContext, file = ":memory:") {
     store.db.close()
   })
   let cookie = ""
-  const call = (path: string, method = "GET", b?: unknown, from = origin) =>
+  const call = (
+    path: string,
+    method = "GET",
+    b?: unknown,
+    from = origin,
+    headers: Record<string, string> = {},
+  ) =>
     fetch(origin + path, {
       method,
-      headers: { cookie, origin: from },
+      headers: { cookie, origin: from, ...headers },
       body: typeof b === "string" ? b : JSON.stringify(b),
       redirect: "manual",
     })
@@ -105,6 +112,12 @@ test("RSS and Atom parse, active markup and unsafe XML are rejected", async () =
   assert.match(parsed.items[0].content, /\/media\//)
   assert.equal([...parsed.images.values()][0], "https://www.example.org/a.jpg")
   assert.equal((await parseFeed(atom, feed.url)).items[0].title, "Item")
+  const prefixed = `<?xml version="1.0"?>\n<!DOCTYPE html>${atom}`
+  assert.equal((await parseFeed(prefixed, feed.url)).items[0].title, "Item")
+  await assert.rejects(
+    parseFeed(`<!DOCTYPE html SYSTEM "https://example.org/test">${atom}`, feed.url),
+  )
+  await assert.rejects(parseFeed(`<!DOCTYPE html [<!ENTITY text "example">]>${atom}`, feed.url))
   await assert.rejects(parseFeed(`<!DOCTYPE foo>${rss()}`, feed.url))
   await assert.rejects(parseFeed("<html></html>", feed.url))
 })
@@ -184,7 +197,9 @@ test("DeepSeek requests use server credentials and deduplicate by entry version,
     assert.equal(new Headers(options?.headers).get("authorization"), "Bearer test-key")
     assert.match(String(options?.body), /Some content/)
     n++
-    return Response.json({ choices: [{ message: { content: "test-result" } }] })
+    const req = JSON.parse(String(options?.body))
+    const content = req.response_format ? req.messages[1].content : "test-result"
+    return Response.json({ choices: [{ message: { content } }] })
   }
   const run = createAI(store, "test-key", "deepseek-flash", send)
   await Promise.all([run(id, "summary"), run(id, "summary")])
@@ -243,4 +258,132 @@ test("concurrent refreshes share one fetch and do not revive a deleted subscript
   assert.equal(calls, 1)
   assert.equal(store.feeds().length, 0)
   assert.equal(store.list({}).length, 0)
+})
+test("mobile reader requires a session and keeps phones on the self-hosted origin", async (t) => {
+  const { call, login } = await start(t)
+  assert.equal((await call("/mobile")).status, 401)
+  await login()
+  assert.match(await (await call("/mobile")).text(), /local\/mobile.js/)
+  for (const ua of ["iPhone", "Android Mobile"]) {
+    const r = await call("/", "GET", undefined, undefined, {
+      "user-agent": ua,
+      accept: "text/html",
+    })
+    assert.match(await r.text(), /local\/mobile.js/)
+  }
+  assert.equal((await call("/local/mobile.js")).status, 200)
+})
+test("exported RSSHub routes use public episode and discount data safely", async (t) => {
+  const pid = "a".repeat(24),
+    eid = "b".repeat(24)
+  const podcast = {
+    pid,
+    title: "Podcast",
+    episodes: [
+      {
+        eid,
+        title: "Test & more",
+        description: "<script>bad()</script>hello",
+        pubDate: "2026-11-10T00:00:00Z",
+      },
+    ],
+  }
+  const store = new Store(":memory:", async (url) => ({
+    url,
+    type: "text/html",
+    bytes: Buffer.from(
+      url.includes("xiaoyuzhoufm.com")
+        ? `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { podcast } } }).replaceAll("<", "\\u003c")}</script>`
+        : JSON.stringify({
+            objects: [{ id: 1, app: { name: "App" }, published_at: 1689606180, content: "A note" }],
+          }),
+    ),
+  }))
+  t.after(() => store.db.close())
+  for (const route of [`xiaoyuzhou/podcast/${pid}`, "appstore/xianmian"])
+    await store.subscribe({ ...feed, url: `https://rsshub.app/${route}` })
+  await store.refresh()
+  const items = store.list({})
+  assert.equal(items.length, 2)
+  assert.equal(items[0].entries.url, `https://www.xiaoyuzhoufm.com/episode/${eid}`)
+  assert.doesNotMatch(store.entry(items[0].entries.id).content, /script|bad\(/)
+  await assert.rejects(
+    store.subscribe({ ...feed, url: `https://rsshub.app/xiaoyuzhou/podcast/${eid}` }),
+  )
+})
+
+test("language preferences are independent, authenticated and kept apart from app settings", async (t) => {
+  const { call, login } = await start(t)
+  const path = "/local/ai-languages"
+  assert.equal((await call(path)).status, 401)
+  await login()
+  const patch = (action: string, language: string) => call(path, "PATCH", { action, language })
+  const preferences = async () => (await (await call(path)).json()).preferences
+  assert.deepEqual(await preferences(), { summary: "", translation: "" })
+  await patch("summary", "zh-CN")
+  await patch("translation", "en")
+  assert.equal((await patch("summary", "constructor")).status, 400)
+  assert.equal((await patch("other", "en")).status, 400)
+  assert.deepEqual(await preferences(), { summary: "zh-CN", translation: "en" })
+  assert.equal((await (await call("/settings")).json()).settings["local-ai"], undefined)
+  await patch("summary", "")
+  assert.deepEqual(await preferences(), { summary: "", translation: "en" })
+})
+
+test("bilingual HTML preserves markup and pairs reordered, escaped translations with the right text", async (t) => {
+  const { store } = await start(t)
+  await store.subscribe(feed)
+  const id = store.list({})[0].entries.id
+  const body =
+    '<p>A &amp; <a href="https://example.org">B</a>.</p><img src="/media/key" /><h2>Title</h2><ul><li>First<br />Second</li></ul><pre><code>skip()</code></pre>Last'
+  store.db.prepare("UPDATE articles SET content=? WHERE id=?").run(body, id)
+  let calls = 0
+  const run = createAI(store, "test-key", "model", async (_, options) => {
+    calls++
+    const { messages, response_format } = JSON.parse(String(options?.body))
+    assert.equal(response_format.type, "json_object")
+    const entries = Object.entries(JSON.parse(messages[1].content))
+    assert.deepEqual(
+      entries.map(([, value]) => value),
+      ["First", "A & B.", "Title", "First", "Second", "Last"],
+    )
+    const content = JSON.stringify(
+      Object.fromEntries(entries.reverse().map(([key, val]) => [key, `译${val}<b>`])),
+    )
+    return Response.json({ choices: [{ message: { content } }] })
+  })
+  const result = await run(id, "translation", "zh-CN")
+  assert.ok("html" in result)
+  assert.equal(result.title, "译First<b>")
+  assert.match(
+    result.html,
+    /B<\/a>\.<span lang="zh-CN" dir="auto">译A &amp; B\.&lt;b&gt;<\/span><\/p>/,
+  )
+  assert.equal(result.html.replace(/<span [^>]+>[^<]*<\/span>/g, ""), body)
+  assert.equal((await run(id, "translation", "zh-CN")).cached, true)
+  await run(id, "translation", "en")
+  assert.equal(calls, 2)
+  assert.deepEqual(segmentArticle("T", "text\n\nmore").texts, ["T", "text", "more"])
+})
+
+test("long paragraphs reassemble, malformed and incomplete responses never populate the cache", async (t) => {
+  const text = `${"a".repeat(4499)}🌍${"b".repeat(4500)}`
+  const chunks: string[] = []
+  const parts = await translateBlocks(["Title", text, "Next"], async (input) => {
+    chunks.push(...Object.values<string>(JSON.parse(input)))
+    return input
+  })
+  assert.ok(chunks.every((c) => c.length <= 4500 && !c.includes("�")))
+  assert.equal(parts[1].replaceAll(" ", ""), text)
+  assert.equal(parts[2], "Next")
+  const { store } = await start(t)
+  await store.subscribe(feed)
+  const id = store.list({})[0].entries.id
+  for (const content of ["no json", '{"0_0":"Title"}', '{"0_0":"Title","1_1":" "}']) {
+    const run = createAI(store, "test-key", "model", async () =>
+      Response.json({ choices: [{ message: { content } }] }),
+    )
+    await assert.rejects(run(id, "translation"))
+  }
+  assert.equal(store.db.prepare("SELECT count(*) n FROM ai").get()?.n, 0)
 })

@@ -115,7 +115,7 @@ async function limited(stream: AsyncIterable<Uint8Array>) {
   let total = 0
   for await (const chunk of stream) {
     total += chunk.length
-    if (total > 6 * 1024 * 1024) throw new Problem(413, "Source exceeds 6 MiB")
+    if (total > 8 * 1024 * 1024) throw new Problem(413, "Source exceeds 8 MiB")
     parts.push(chunk)
   }
   return Buffer.concat(parts)
@@ -138,7 +138,13 @@ export const plain = (html: string) =>
     .replace(/\s+/g, " ")
     .trim()
 export async function parseFeed(source: string, base: string) {
-  const feed = await new Parser().parseString(xml(source)).catch(() => {
+  // Some Atom publishers accidentally prefix the root with a literal HTML doctype.
+  // Strip only this exact inert declaration. Keep rejecting DTDs and entities.
+  const normalized = source.replace(
+    /^(\s*(?:<\?xml[^?]*\?>\s*)?)<!DOCTYPE html>(?=\s*<feed[\s>])/i,
+    "$1",
+  )
+  const feed = await new Parser().parseString(xml(normalized)).catch(() => {
     throw new Problem(422, "Cannot parse feed as RSS or Atom")
   })
   const site = link(feed.link, base) || base
@@ -234,4 +240,54 @@ export function exportOpml(rows: Outline[]) {
   return `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>Folo Free</title></head><body>${
     body
   }</body></opml>`
+}
+
+// Preserve the exported subscription URL while fetching these public sources directly.
+export async function readFeed(url: string, fetchSource: typeof download) {
+  const podcast = /^https:\/\/rsshub\.app\/xiaoyuzhou\/podcast\/([a-f0-9]{24})$/.exec(url)
+  const discounts = url === "https://rsshub.app/appstore/xianmian"
+  if (!podcast && !discounts) {
+    const response = await fetchSource(url)
+    return parseFeed(response.bytes.toString("utf8"), response.url)
+  }
+
+  const site = podcast
+    ? "https://www.xiaoyuzhoufm.com/podcast/" + podcast[1]
+    : "https://app.so/xianmian/"
+  const source = podcast ? site : "https://app.so/api/v5/appso/discount/?platform=web&limit=10"
+  const body = (await fetchSource(source)).bytes.toString("utf8")
+  const data = podcast
+    ? /<script\b[^>]*\bid="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(body)?.[1]
+    : body
+  const invalid = new Problem(422, "Invalid public feed response")
+  if (!data) throw invalid
+  let page
+  try {
+    page = JSON.parse(data)
+  } catch {
+    throw invalid
+  }
+  const channel = page?.props?.pageProps?.podcast
+  const items = podcast ? channel?.episodes : page?.objects
+  if (!Array.isArray(items) || !items.length || (podcast && channel?.pid !== podcast[1]))
+    throw invalid
+  const title = podcast ? channel.title : "AppSo"
+  const entries = items.slice(0, 100).map((item) => {
+    const key = String(podcast ? item?.eid : item?.id)
+    const name = podcast ? item?.title : item?.app?.name
+    const date = new Date(podcast ? item?.pubDate : Number(item?.published_at) * 1000)
+    if (
+      !(podcast ? /^[a-f0-9]{24}$/ : /^\d+$/).test(key) ||
+      typeof name !== "string" ||
+      !Number.isFinite(+date)
+    )
+      throw invalid
+    const href = podcast ? "https://www.xiaoyuzhoufm.com/episode/" + key : site + "#" + key
+    const description = podcast ? item.description : item.content
+    return `<item><guid isPermaLink="false">${key}</guid><title>${escapeXml(name)}</title><link>${href}</link><pubDate>${date.toUTCString()}</pubDate><description>${escapeXml(String(description || ""))}</description></item>`
+  })
+  return parseFeed(
+    `<rss version="2.0"><channel><title>${escapeXml(String(title))}</title><link>${site}</link>${entries.join("")}</channel></rss>`,
+    site,
+  )
 }
