@@ -326,7 +326,7 @@ const htmlPlugin: (env: any) => PluginOption = (env) => {
       const dist = config.build.outDir
       const debugProxyHtml = join(root, "debug_proxy.html")
 
-      if (existsSync(debugProxyHtml)) {
+      if (env.VITE_SELF_HOSTED !== "1" && existsSync(debugProxyHtml)) {
         const content = readFileSync(debugProxyHtml, "utf-8")
 
         const debugProxyContent = content.replace(
