@@ -11,6 +11,7 @@ export const useRecaptchaToken = () => {
 
   return useCallback(
     async (action: string) => {
+      if (import.meta.env.VITE_SELF_HOSTED === "1") return null
       const e2eToken = (window as FoloE2EWindow).__FOLO_E2E_RECAPTCHA_TOKEN__
       if (e2eToken) {
         return e2eToken

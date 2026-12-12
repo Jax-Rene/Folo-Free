@@ -6,6 +6,14 @@ import { z } from "zod"
 
 import { DEFAULT_VALUES } from "./env.common"
 
+declare global {
+  interface ImportMetaEnv {
+    readonly VITE_SELF_HOSTED?: string
+  }
+}
+
+const selfHosted = import.meta.env?.VITE_SELF_HOSTED === "1"
+
 export const env = createEnv({
   clientPrefix: "VITE_",
   client: {
@@ -19,7 +27,9 @@ export const env = createEnv({
     VITE_POSTHOG_KEY: z.string().optional().default(DEFAULT_VALUES.PROD.POSTHOG_KEY),
     VITE_POSTHOG_HOST: z.string().url().optional().default(DEFAULT_VALUES.PROD.POSTHOG_HOST),
 
-    VITE_RECAPTCHA_V3_SITE_KEY: z.string().default(DEFAULT_VALUES.PROD.RECAPTCHA_V3_SITE_KEY),
+    VITE_RECAPTCHA_V3_SITE_KEY: z
+      .string()
+      .default(selfHosted ? "" : DEFAULT_VALUES.PROD.RECAPTCHA_V3_SITE_KEY),
   },
 
   emptyStringAsUndefined: true,
@@ -37,6 +47,17 @@ function metaEnvIsEmpty() {
 }
 
 function getRuntimeEnv() {
+  // Keep both clients on the page origin, even with an old .env or injected cloud URLs.
+  if (selfHosted) {
+    const origin = globalThis.location.origin
+    return {
+      VITE_WEB_URL: origin,
+      VITE_API_URL: origin,
+      VITE_OTA_URL: origin,
+      VITE_FIREBASE_CONFIG: "null",
+    }
+  }
+
   try {
     if (metaEnvIsEmpty()) {
       return process.env
