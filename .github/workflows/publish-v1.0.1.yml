@@ -1,0 +1,55 @@
+name: Publish verified v1.0.1 downloads
+on:
+  push:
+    branches: [release/v1.0.1]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'Jax-Rene/Folo-Free'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 306cba083287411c64b64af01edcf75c88a40a20
+      VERSION: v1.0.1
+    steps:
+      - name: Verify main build, tag and packaged files
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$VERSION" --jq .object.sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/actions/runs/49128918775" | jq -e --arg sha "$TARGET" '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
+          draft="build-${TARGET:0:12}"
+          mkdir packages
+          gh run download 49128918775 --dir packages
+          gh release view "$draft" --json targetCommitish,isDraft,assets | jq -e --arg sha "$TARGET" '.isDraft and .targetCommitish == $sha and ([.assets[].name] | sort) == ["Folo-Free-Server.tar.gz","Folo-Free-macOS.zip","SHA256SUMS"]'
+          gh release download "$draft" --dir dist --pattern '*'
+          cd dist
+          cmp Folo-Free-macOS.zip ../packages/mac/Folo-Free-macOS.zip
+          cmp Folo-Free-Server.tar.gz ../packages/server/Folo-Free-Server.tar.gz
+          sha256sum Folo-Free-Server.tar.gz Folo-Free-macOS.zip | diff - SHA256SUMS
+          unzip -tq Folo-Free-macOS.zip
+          tar tzf Folo-Free-Server.tar.gz | grep -Fx './apps/desktop/out/web/index.html'
+      - name: Publish macOS and server downloads from the existing draft
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## Folo Free v1.0.1
+
+          - macOS 14+ 支持 Intel 和 Apple 芯片。应用使用本地签名，未经 Apple 公证，首次启动请填写自己的 HTTPS 站点地址。
+          - 服务端包含预编译 Web、移动阅读页和只读 MCP。解压后执行 `sh selfhost/up.sh`。升级前请备份数据库和配置。
+          - 下载两个安装包和 SHA256SUMS 后，可运行 `shasum -a 256 -c SHA256SUMS` 核验文件。
+
+          [部署与使用说明](https://github.com/Jax-Rene/Folo-Free/blob/v1.0.1/docs/self-hosted-web.md)
+          EOF
+          gh release edit "build-${TARGET:0:12}" --tag "$VERSION" --target "$TARGET" --title "Folo Free $VERSION" --draft=false --latest --notes-file notes.md
+      - name: Verify unauthenticated downloads
+        run: |
+          set -euo pipefail
+          for file in Folo-Free-macOS.zip Folo-Free-Server.tar.gz SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$VERSION/$file" -o "$file"
+            cmp "$file" "dist/$file"
+          done
+          sha256sum --check SHA256SUMS
