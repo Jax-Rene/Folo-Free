@@ -29,6 +29,7 @@ jobs:
       - run: npm --prefix selfhost run typecheck
       - run: |
           bash -n selfhost/package-release.sh
+          bash -n selfhost/publish.sh
           sh -n selfhost/up.sh
           for file in selfhost/public/*.js; do node --check "$file"; done
           FOLO_PASSWORD=$(openssl rand -hex 24) docker compose config -q
@@ -89,7 +90,7 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors -D TESTING Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
           ./build.sh --public "$RUNNER_TEMP/dist"
           app="$RUNNER_TEMP/dist/Folo Free.app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/FoloFree"
+          lipo "$app/Contents/MacOS/FoloFree" -verify_arch arm64 x86_64
           test ! -e "$app/Contents/Resources/Login.sh"
           if plutil -extract ReaderOrigin raw "$app/Contents/Info.plist" >/dev/null 2>&1; then exit 1; fi
           ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/Folo-Free-macOS.zip"
@@ -112,7 +113,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
       - name: Verify with a disposable certificate only
         run: |
           bash -n apps/selfhost-android/build.sh
