@@ -169,3 +169,8 @@ These classes map to the UIKit color variables (see `.cursor rules/color` and `a
   - [ ] `pnpm typecheck` passes
   - [ ] `pnpm lint:fix` passes cleanly
   - [ ] Tests updated and pass
+
+## Folo Free release workflow
+
+- Commit tested project changes to a feature or fix branch and push to origin. Open a PR to main. Merge only the reviewed, green commit. Keep dev as the upstream baseline.
+- After main CI succeeds, finish the staged release following docs/self-hosted-web.md. Verify the public assets and checksums. Keep signing material, private endpoints, login helpers and local data out of source and release packages. A release does not authorize production deployment.

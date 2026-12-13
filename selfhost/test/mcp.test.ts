@@ -14,7 +14,7 @@ test("read-only OAuth bridge isolates grants, pins redirects and pages by insert
     CREATE TABLE articles(id INTEGER,feed INTEGER,title TEXT,url TEXT,published TEXT,inserted TEXT,description TEXT,content TEXT,seen INTEGER);
     INSERT INTO feeds VALUES(1,'Test');
     INSERT INTO articles VALUES(1,1,'First','https://example.org/1','2026','2026-11-01T00:00:00.000Z','short','<p>Hello</p>',0),
-    (2,1,'Second','https://example.org/2','2025','2026-11-01T00:00:00.000Z','short','<p>World</p>',0);`)
+    (2,1,'Second','https://example.org/2','2025','2026-11-01T00:00:00.000Z','short','<p>World</p>',1);`)
   const origin = "https://reader.example.org"
   const cookie = "ff_session=" + randomBytes(32).toString("hex")
   const server = createServer()
@@ -104,12 +104,16 @@ test("read-only OAuth bridge isolates grants, pins redirects and pages by insert
   const page = await run("folo_list", { afterId: 0, limit: 1 })
   assert.equal(page.nextAfterId, 1)
   assert.equal(page.hasMore, true)
+  assert.equal(page.items[0].unread, true)
   const next = await run("folo_list", { afterId: page.nextAfterId })
   assert.equal(next.items[0].id, 2)
   assert.equal(next.hasMore, false)
+  assert.equal(next.items[0].unread, false)
   assert.equal((await run("folo_list", { afterId: 2 })).items.length, 0)
   assert.equal((await run("folo_read", { id: 1 })).text, "Hello")
-  assert.equal(db.prepare("SELECT sum(seen) s FROM articles").get()?.s, 0)
+  assert.equal((await run("folo_read", { id: 1 })).unread, true)
+  assert.equal((await run("folo_read", { id: 2 })).unread, false)
+  assert.equal(db.prepare("SELECT sum(seen) s FROM articles").get()?.s, 1)
   assert.throws(() => db.exec("DELETE FROM articles"), /readonly/)
   assert.ok((await (await call("folo_read", { id: "0 OR 1" }, grant.access_token)).json()).error)
   const renew = {
