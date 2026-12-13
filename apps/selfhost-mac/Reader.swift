@@ -25,7 +25,7 @@ struct Site {
   #endif
 }
 
-private func label(_ zh: String, _ en: String, _ ja: String) -> String {
+func label(_ zh: String, _ en: String, _ ja: String) -> String {
   let lang = Locale.preferredLanguages.first ?? "en"
   return lang.hasPrefix("zh") ? zh : lang.hasPrefix("ja") ? ja : en
 }

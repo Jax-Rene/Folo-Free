@@ -1,9 +1,9 @@
 #!/bin/sh
 # Build outside the checkout to keep each deployment's origin and login helper private.
 set -eu
-: "${1:?Usage: build.sh https://reader.example.com /path/to/output [login-helper.sh]}"
+: "${1:?Usage: build.sh https://reader.example.com|--public /path/to/output [login-helper.sh]}"
 : "${2:?Missing output directory}"
-case "$1" in https://*) ;; *) echo 'Use an HTTPS origin.' >&2; exit 1;; esac
+case "$1" in --public) test "$#" -eq 2 || exit 1;; https://*) ;; *) echo 'Use an HTTPS origin.' >&2; exit 1;; esac
 src=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$2"
 dest=$(cd "$2" && pwd -P)
@@ -35,11 +35,11 @@ setvalue CFBundleDisplayName 'Folo Free'
 setvalue CFBundleIdentifier io.github.folo-free.reader
 setvalue CFBundleIconFile Folo
 setvalue CFBundlePackageType APPL
-setvalue CFBundleShortVersionString 1.0.0
-setvalue CFBundleVersion 1
+setvalue CFBundleShortVersionString 1.0.1
+setvalue CFBundleVersion 2
 setvalue LSMinimumSystemVersion 14.0
 setvalue NSPrincipalClass NSApplication
-setvalue ReaderOrigin "$1"
+if test "$1" != --public; then setvalue ReaderOrigin "$1"; fi
 plutil -insert NSHighResolutionCapable -bool YES "$info"
 plutil -insert CFBundleLocalizations -json '["en","zh-Hans","ja"]' "$info"
 codesign --force --sign - --options runtime "$bundle"
