@@ -1,0 +1,152 @@
+name: Folo Free
+on:
+  push:
+    branches: [main, "feat/**", "fix/**", "chore/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  server:
+    name: Server and MCP
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --prefix selfhost --ignore-scripts
+      - run: npm --prefix selfhost run typecheck
+      - run: |
+          bash -n selfhost/package-release.sh
+          sh -n selfhost/up.sh
+          for file in selfhost/public/*.js; do node --check "$file"; done
+          FOLO_PASSWORD=$(openssl rand -hex 24) docker compose config -q
+      - run: npm --prefix selfhost test
+
+  web:
+    name: Web and runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERCEL_GIT_COMMIT_SHA: ${{ github.sha }}
+      NODE_OPTIONS: --max-old-space-size=6144
+      VITE_SELF_HOSTED: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.5.1 --ignore-scripts
+      - run: pnpm --filter Folo... --filter @follow/monorepo --filter './apps/desktop/layer/*...' install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir apps/desktop run build:web
+      - run: |
+          npm ci --prefix selfhost --ignore-scripts
+          pnpm --dir apps/desktop exec playwright install --with-deps chromium
+          node selfhost/test/browser.mjs
+      - name: Smoke test packaged runtime in a disposable Compose project
+        run: |
+          selfhost/package-release.sh Folo-Free-Server.tar.gz
+          mkdir "$RUNNER_TEMP/runtime"
+          tar xzf Folo-Free-Server.tar.gz -C "$RUNNER_TEMP/runtime"
+          cd "$RUNNER_TEMP/runtime"
+          export FOLO_PASSWORD=$(openssl rand -hex 24)
+          export COMPOSE_PROJECT_NAME="smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker compose down --volumes' EXIT
+          docker compose up --build -d --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:8080/healthz | jq -e '.ok'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: Folo-Free-Server.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  mac:
+    name: macOS Universal
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - working-directory: apps/selfhost-mac
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors -typecheck Reader.swift main.swift
+          sh -n build.sh
+          swiftc -swift-version 6 -warnings-as-errors -D TESTING Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
+          ./build.sh --public "$RUNNER_TEMP/dist"
+          app="$RUNNER_TEMP/dist/Folo Free.app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/FoloFree"
+          test ! -e "$app/Contents/Resources/Login.sh"
+          if plutil -extract ReaderOrigin raw "$app/Contents/Info.plist" >/dev/null 2>&1; then exit 1; fi
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/Folo-Free-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: Folo-Free-macOS.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android build and verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Verify with a disposable certificate only
+        run: |
+          bash -n apps/selfhost-android/build.sh
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          openssl rand -hex 24 > "$keys/pass"
+          keytool -genkeypair -alias ci -keyalg RSA -keystore "$keys/release.p12" -storetype PKCS12 -storepass:file "$keys/pass" -dname CN=CI -validity 2
+          apps/selfhost-android/build.sh --public "$keys/test.apk" "$keys"
+
+  release:
+    name: Stage stable release
+    needs: [server, web, mac, android]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Stage verified assets for offline Android signing
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="build-${GITHUB_SHA:0:12}"
+          sha256sum Folo-Free-Server.tar.gz Folo-Free-macOS.zip > SHA256SUMS
+          if gh release view "$tag" --json isDraft > "$RUNNER_TEMP/release.json" 2>/dev/null; then
+            jq -e '.isDraft' "$RUNNER_TEMP/release.json"
+            gh release upload "$tag" Folo-Free-* SHA256SUMS --clobber
+          else
+            gh release create "$tag" Folo-Free-* SHA256SUMS --draft --target "$GITHUB_SHA" \
+              --title "Folo Free ${GITHUB_SHA:0:12}" --notes "Self-hosted reader. macOS 14+ (ad hoc), Android 8+, Docker Compose. See docs/self-hosted-web.md."
+          fi
