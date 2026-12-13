@@ -11,6 +11,10 @@ for bad in [
 ] {
   precondition(!trusted.contains(URL(string: bad)!))
 }
+if CommandLine.arguments.dropFirst().first == "--check-sites" {
+  print("PASS HTTPS origin checks")
+  exit(0)
+}
 let app = NSApplication.shared
 let site = Site(loopback: URL(string: CommandLine.arguments[1])!)
 let reader = Reader(site: site, store: .nonPersistent())

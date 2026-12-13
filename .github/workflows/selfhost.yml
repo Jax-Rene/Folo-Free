@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: selfhost-${{ github.ref }}
+  # A same-repo PR supersedes the branch push. Fork names cannot cancel main.
+  group: selfhost-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -77,7 +78,7 @@ jobs:
 
   mac:
     name: macOS Universal
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -88,6 +89,7 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors -typecheck Reader.swift main.swift
           sh -n build.sh
           swiftc -swift-version 6 -warnings-as-errors -D TESTING Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
+          "$RUNNER_TEMP/test-reader" --check-sites
           ./build.sh --public "$RUNNER_TEMP/dist"
           app="$RUNNER_TEMP/dist/Folo Free.app"
           lipo "$app/Contents/MacOS/FoloFree" -verify_arch arm64 x86_64
