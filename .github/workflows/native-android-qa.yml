@@ -51,6 +51,24 @@ jobs:
           pnpm --dir apps/mobile run test
           npm --prefix selfhost test
           CHROMIUM_PATH=$(command -v google-chrome) node selfhost/test/android-web.mjs
+      - name: Check native app identity before packaging
+        working-directory: apps/mobile
+        env:
+          PROFILE: selfhost-android-qa
+          NODE_ENV: production
+        run: |
+          pnpm exec expo config --type public --json > "$RUNNER_TEMP/native-config.json"
+          node - "$RUNNER_TEMP/native-config.json" <<'NODE'
+          const assert = require('node:assert/strict')
+          const config = require(process.argv[2])
+          assert.equal(config.android.package, 'dev.jaxrene.folo.selfhost.qa')
+          assert.equal(config.version, require('./package.json').version)
+          assert.equal(config.scheme, 'folo-selfhost-qa')
+          assert.equal(config.android.googleServicesFile, undefined)
+          assert.equal(config.android.allowBackup, false)
+          assert.equal(config.updates.enabled, false)
+          console.log('QA identity', config.android.package, config.version)
+          NODE
       - name: Build and verify isolated arm64 APK
         if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
         run: |
