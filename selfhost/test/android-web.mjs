@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { createHash, randomUUID, X509Certificate } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:https"
+import { registerHooks } from "node:module"
 import { tmpdir } from "node:os"
 import { setDefaultCACertificates } from "node:tls"
 
@@ -12,6 +13,24 @@ import { join } from "pathe"
 
 import { createApp } from "../server.ts"
 import { Store } from "../store.ts"
+
+// Only the OS bindings are simulated. The Expo plugin handles Set-Cookie and storage.
+const bindings = new Map([
+  ["react-native", 'export const Platform = { OS: "android" }, AppState = { addEventListener: () => ({ remove() {} }) }'],
+  ["expo-constants", "export default {}"],
+  ["expo-linking", 'export const createURL = (path, { scheme }) => scheme + "://" + path'],
+  ["expo-network", "export const addNetworkStateListener = () => ({ remove() {} })"],
+])
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const stub = bindings.get(specifier)
+    return stub
+      ? { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(stub) }
+      : next(specifier, context)
+  },
+})
+const { expoClient } = await import("@better-auth/expo/client")
+const { createAuthClient } = await import("better-auth/client")
 
 // The SDK talks to the same disposable HTTPS server as a real browser. No device is implied.
 const dir = mkdtempSync(join(tmpdir(), "reader-https-"))
@@ -69,14 +88,36 @@ try {
     "expo-origin": "folo-selfhost-qa://",
     "content-type": "application/json",
   }
-  const auth = await fetch(`${origin  }/better-auth/sign-in/email`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ email, password }),
-  })
-  assert.equal(auth.status, 200)
-  headers.cookie = auth.headers.get("set-cookie").split(";")[0]
-  const client = () => new FollowClient({ baseURL: origin, credentials: "omit", headers }).api
+  const saved = new Map()
+  const storage = {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: (key) => saved.delete(key),
+  }
+  const newAuthClient = () =>
+    createAuthClient({
+      baseURL: `${origin}/better-auth`,
+      fetchOptions: { headers, redirect: "error" },
+      plugins: [
+        expoClient({
+          scheme: "folo-selfhost-qa",
+          cookiePrefix: "folo-selfhost.",
+          storagePrefix: "follow_selfhost_qa_auth",
+          storage,
+        }),
+      ],
+    })
+  const first = newAuthClient()
+  const login = await first.signIn.email({ email, password })
+  assert.ok(login.data?.user)
+  const restored = newAuthClient()
+  const session = await restored.getSession()
+  assert.ok(session.data?.user?.email === email)
+  const cookie = await restored.getCookie()
+  assert.ok(cookie.includes("folo-selfhost.session_token="))
+  const client = () =>
+    new FollowClient({ baseURL: origin, credentials: "omit", headers: { ...headers, cookie } }).api
+  console.log("PASS Expo client recreation with simulated platform storage")
   assert.equal((await client().auth.getSession()).user.email, email)
   const api = client()
   assert.equal((await api.subscriptions.get()).data.length, 1)
@@ -86,26 +127,29 @@ try {
   console.log("PASS SDK session, subscriptions, list and article")
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
-    args: [`--ignore-certificate-errors-spki-list=${  pin}`],
+    args: [`--ignore-certificate-errors-spki-list=${pin}`],
   })
   const page = await browser.newPage({ userAgent: "Android Mobile" })
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   )
-  await page.goto(`${origin  }/login`)
+  await page.goto(`${origin}/login`)
   await page.locator("#password").fill(password)
   await page.getByRole("button", { name: "进入阅读器" }).click()
   await expect(page.locator("#list .item:not(.seen)")).toContainText("Isolated article")
   await api.reads.markAsRead({ entryIds: [id] })
   await page.reload()
   await expect(page.locator("#list .item.seen")).toContainText("Isolated article")
-  const end = await fetch(`${origin  }/better-auth/sign-out`, { method: "POST", headers })
-  assert.equal(end.status, 200)
-  assert.equal((await fetch(`${origin  }/better-auth/get-session`, { headers })).status, 401)
+  const end = await restored.signOut()
+  assert.ok(!end.error)
+  assert.ok(!(await newAuthClient().getCookie()).includes("folo-selfhost.session_token="))
+  const stale = await fetch(`${origin}/better-auth/get-session`, { headers: { ...headers, cookie } })
+  assert.equal(stale.status, 401)
   await page.reload()
   await expect(page.locator("#list .item.seen")).toContainText("Isolated article")
   console.log("PASS browser read state survived native logout")
 } finally {
+  hooks.deregister()
   await browser?.close()
   server?.closeAllConnections()
   server?.close()
