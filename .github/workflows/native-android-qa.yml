@@ -1,0 +1,52 @@
+name: Native Android QA
+on:
+  pull_request:
+    branches: [feat/self-host, main]
+    paths:
+      - apps/mobile/**
+      - packages/**
+      - selfhost/**
+      - compose.yaml
+      - pnpm-lock.yaml
+      - .github/workflows/native-android-qa.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-reader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_NO_DOTENV: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@12.5.1 --ignore-scripts
+          pnpm install --frozen-lockfile
+          npm ci --prefix selfhost --ignore-scripts
+      - name: Typechecks and regressions
+        run: |
+          pnpm --dir apps/mobile run typecheck
+          npm --prefix selfhost run typecheck
+          pnpm --dir apps/mobile run test
+          npm --prefix selfhost test
+          CHROMIUM_PATH=$(command -v google-chrome) node selfhost/test/android-web.mjs

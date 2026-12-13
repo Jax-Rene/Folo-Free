@@ -2,8 +2,10 @@ import { getLimitedUseToken } from "@react-native-firebase/app-check"
 
 import { initializeAppCheck } from "../initialize/app-check"
 import { getAppCheckTokenWhenReady } from "./app-check-token"
+import { selfhostQAOrigin } from "./selfhost-qa"
 
 export async function getTokenHeaders() {
+  if (selfhostQAOrigin) return {}
   let token = ""
   try {
     const appCheckToken = await getAppCheckTokenWhenReady(() =>

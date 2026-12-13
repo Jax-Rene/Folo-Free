@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Logo } from "@/src/components/ui/logo"
 import { Text } from "@/src/components/ui/typography/Text"
 import { useIsTabletLayout, useReadableContainerStyle, useScaleHeight } from "@/src/lib/responsive"
+import { selfhostQAOrigin } from "@/src/lib/selfhost-qa"
 
 import { EmailLogin, EmailSignUp } from "./email"
 import { hasSignedInBefore } from "./returning-user"
@@ -27,6 +28,15 @@ export function Login() {
   // Whoever signed in on this device before, as before an expired session, comes back to sign in
   const [isRegister, setIsRegister] = useState(() => !hasSignedInBefore())
   const [isEmail, setIsEmail] = useState(false)
+  if (selfhostQAOrigin) {
+    return (
+      <View className="flex-1 justify-center gap-5 px-6" style={contentWidthStyle}>
+        <Text className="text-center text-3xl font-semibold">Folo Self-host QA</Text>
+        <Text className="text-center text-secondary-label">{selfhostQAOrigin}</Text>
+        <EmailLogin />
+      </View>
+    )
+  }
   return (
     <View
       testID="login-screen"

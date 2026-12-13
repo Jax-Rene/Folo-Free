@@ -1,0 +1,163 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:https"
+import { tmpdir } from "node:os"
+import { after, test } from "node:test"
+import { getCACertificates, setDefaultCACertificates } from "node:tls"
+
+import { join } from "pathe"
+
+import { createApp } from "../server.ts"
+import { Store } from "../store.ts"
+
+const password = randomUUID()
+const email = `${randomUUID()}@example.org`
+const dir = mkdtempSync(join(tmpdir(), "android-contract-"))
+const key = join(dir, "key.pem")
+const cert = join(dir, "cert.pem")
+const opensslConfig = join(dir, "openssl.cnf")
+writeFileSync(
+  opensslConfig,
+  "[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\n",
+)
+const previous = getCACertificates("default")
+after(() => {
+  setDefaultCACertificates(previous)
+  rmSync(dir, { recursive: true, force: true })
+})
+execFileSync(
+  "openssl",
+  [
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-days",
+    "1",
+    "-subj",
+    "/CN=localhost",
+    "-config",
+    opensslConfig,
+    "-keyout",
+    key,
+    "-out",
+    cert,
+  ],
+  { stdio: "ignore" },
+)
+setDefaultCACertificates([readFileSync(cert, "utf8")])
+const url = "https://example.org/folo-fixture.xml"
+const articleTitle = "Folo Android contract fixture"
+const rss = `<rss version="2.0"><channel><title>Contract fixture</title><link>https://example.org</link><item><guid>fixture-1</guid><title>${articleTitle}</title><description><![CDATA[<p>Fixture article body.</p>]]></description><link>https://example.org/article</link></item></channel></rss>`
+
+for (const nativeReader of [false, true]) {
+  test(`checks isolated reading and native login with flag ${nativeReader}`, async (t) => {
+    const store = new Store(":memory:", async (url) => ({
+      url,
+      bytes: Buffer.from(rss),
+      type: "text/xml",
+    }))
+    const app = createServer({ key: readFileSync(key), cert: readFileSync(cert) })
+    await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve))
+    t.after(() => {
+      app.closeAllConnections()
+      app.close()
+      store.db.close()
+    })
+    const addr = app.address()
+    assert(addr && typeof addr === "object")
+    const base = `https://127.0.0.1:${addr.port}`
+    const readerApp = createApp(store, { password, email, nativeReader, origin: base })
+    app.on("request", (req, res) => readerApp.emit("request", req, res))
+    await store.subscribe({ url, title: "Fixture", category: "" })
+
+    const headers = { "content-type": "application/json" }
+    const signin = (extra: Record<string, string>, secret = password) =>
+      fetch(`${base}/better-auth/sign-in/email`, {
+        method: "POST",
+        headers: { ...headers, ...extra },
+        body: JSON.stringify({ email, password: secret }),
+      })
+
+    // Represent a native network client without a browser Origin.
+    const native = await signin({ "x-client-id": "android-fixture", "expo-origin": "folo://" })
+    assert.equal(native.status, 403)
+    assert.equal(native.headers.get("set-cookie"), null)
+
+    // Check existing supported Web flow with two independently authenticated sessions.
+    const signinWeb = async () => {
+      const response = await signin({ origin: base })
+      assert.equal(response.status, 200)
+      const cookie = response.headers.get("set-cookie")?.split(";")[0]
+      assert(cookie)
+      return cookie
+    }
+    const qa = { "x-folo-native": "android-reader-v1", "expo-origin": "folo-selfhost-qa://" }
+    assert.equal((await signin(qa, randomUUID())).status, nativeReader ? 401 : 403)
+    const response = await signin(qa)
+    if (nativeReader) assert.match(response.headers.get("set-cookie") || "", /HttpOnly;.*Secure/)
+    assert.equal(response.status, nativeReader ? 200 : 403)
+    assert.equal((await signin({ ...qa, origin: base })).status, 403)
+    assert.equal((await signin({ ...qa, "sec-fetch-site": "same-origin" })).status, 403)
+    assert.equal((await signin({ ...qa, "expo-origin": "folo://" })).status, 403)
+    const qaCookie = response.headers.get("set-cookie")?.split(";")[0]
+    if (nativeReader) assert.match(qaCookie || "", /^folo-selfhost\.session_token=[0-9a-f]{64}$/)
+    else assert.equal(qaCookie, undefined)
+    const writer = qaCookie ?? (await signinWeb())
+    const reader = await signinWeb()
+    assert.notEqual(writer, reader)
+    const request = (
+      cookie: string,
+      path: string,
+      method = "GET",
+      body?: Record<string, unknown>,
+    ) =>
+      fetch(base + path, {
+        method,
+        headers: { ...headers, cookie, ...(cookie === qaCookie ? qa : { origin: base }) },
+        body: body ? JSON.stringify(body) : undefined,
+      })
+    const unread = async () =>
+      (await (await request(reader, "/entries", "POST", { read: false })).json()).data
+    const subscriptions = await request(writer, "/subscriptions")
+    assert.equal((await subscriptions.json()).data.length, 1)
+    const list = (await (await request(writer, "/entries", "POST", { read: false })).json()).data
+    assert.equal((await unread()).length, 1)
+    assert.equal(list.length, 1)
+    assert.equal(list[0].entries.title, articleTitle)
+    const id = list[0].entries.id as string
+    const detail = await request(writer, `/entries?id=${encodeURIComponent(id)}`)
+    assert.equal(detail.status, 200)
+    assert.match((await detail.json()).data.entries.content, /Fixture article body/)
+    const mark = await request(writer, "/reads", "POST", { entryIds: [id] })
+    assert.equal(mark.status, 200)
+    assert.deepEqual(await unread(), [])
+    assert.equal((await (await request(reader, `/entries?id=${id}`)).json()).data.read, true)
+    if (nativeReader) {
+      const whoami = await request(writer, "/better-auth/get-session")
+      assert.equal(whoami.status, 200)
+      assert.equal((await whoami.json()).user.email, email)
+      assert.equal(
+        (await fetch(`${base}/entries?id=${id}`, { headers: { cookie: writer } })).status,
+        401,
+      )
+      assert.equal(
+        (await fetch(`${base}/entries?id=${id}`, { headers: { cookie: reader, ...qa } })).status,
+        401,
+      )
+      assert.equal(
+        (await request(writer, "/subscriptions", "DELETE", { feedIdList: ["1"] })).status,
+        404,
+      )
+      const end = await request(writer, "/better-auth/sign-out", "POST")
+      assert.equal(end.status, 200)
+      assert.equal(end.headers.get("clear-site-data"), null)
+      assert.match(end.headers.get("set-cookie") || "", /Max-Age=0/)
+      assert.equal((await request(writer, "/better-auth/get-session")).status, 401)
+      assert.equal((await request(reader, "/better-auth/get-session")).status, 200)
+    }
+  })
+}

@@ -28,6 +28,9 @@ config.watchFolders = Array.from(
 )
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (process.env.PROFILE === "selfhost-android-qa" && moduleName === "@follow/shared/env.rn") {
+    return { type: "sourceFile", filePath: path.resolve(__dirname, "src/lib/selfhost-env.ts") }
+  }
   const result = context.resolveRequest(context, moduleName, platform)
   if (result.type === "sourceFile") {
     const lastDotIndex = result.filePath.lastIndexOf(".")

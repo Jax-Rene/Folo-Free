@@ -63,6 +63,8 @@ vi.mock("./native/user-agent", () => ({ getUserAgent: async () => "Folo" }))
 vi.mock("./navigation/Navigation", () => ({
   Navigation: { rootNavigation: { popToRoot: vi.fn() } },
 }))
+vi.mock("./selfhost-qa", () => ({ selfhostQAOrigin: null }))
+
 vi.mock("./proxy-env", () => ({
   getEnvProfile: () => "local",
   proxyEnv: { API_URL: "http://localhost:3000" },

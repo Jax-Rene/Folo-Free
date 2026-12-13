@@ -29,10 +29,11 @@ import { unregisterPushToken } from "./push-token"
 import { queryClient } from "./query-client"
 import { reloadApp } from "./reload-app"
 import { safeSecureStore, SecureStoreLockedError } from "./secure-store"
+import { selfhostQAFetch, selfhostQAOrigin, selfhostQAScheme } from "./selfhost-qa"
 import type { SocialSignInResult } from "./social-auth"
 import { buildAuthorizationProxyURL, parseSocialAuthCallbackURL } from "./social-auth"
 
-const storagePrefix = "follow_auth"
+const storagePrefix = selfhostQAOrigin ? "follow_selfhost_qa_auth" : "follow_auth"
 export const cookieKey = `${storagePrefix}_cookie`
 export const sessionTokenKey = "__Secure-better-auth.session_token"
 const sessionDataKey = `${storagePrefix}_session_data`
@@ -155,7 +156,8 @@ const plugins = [
     },
   }),
   expoClient({
-    scheme: "folo",
+    scheme: selfhostQAOrigin ? selfhostQAScheme : "folo",
+    cookiePrefix: selfhostQAOrigin ? "folo-selfhost." : "better-auth",
     storagePrefix,
     storage: authCookieStorage,
   }),
@@ -171,6 +173,7 @@ export const authClient = createAuthClient<MobileAuthClientOptions>({
   },
   fetchOptions: {
     cache: "no-store",
+    ...(selfhostQAOrigin ? { customFetchImpl: selfhostQAFetch } : {}),
     // Learn more: https://better-fetch.vercel.app/docs/hooks
     onRequest: async (ctx) => {
       const headers = createMobileAPIHeaders({
@@ -330,7 +333,7 @@ const resetLocalData = async (reason: string) => {
 
 export const signOut = async () => {
   // While the session still authorizes the request
-  await unregisterPushToken()
+  if (!selfhostQAOrigin) await unregisterPushToken()
   signingOut = true
   try {
     await authClient.signOut()
