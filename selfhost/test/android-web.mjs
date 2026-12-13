@@ -11,6 +11,10 @@ import { FollowClient } from "@follow-app/client-sdk"
 import { chromium, expect } from "@playwright/test"
 import { join } from "pathe"
 
+import {
+  createMobileAuthCookieSyncPlugin,
+  createSessionAwareAuthCookieStorage,
+} from "../../apps/mobile/src/lib/auth-cookie-sync.ts"
 import { createApp } from "../server.ts"
 import { Store } from "../store.ts"
 
@@ -29,7 +33,7 @@ const hooks = registerHooks({
       : next(specifier, context)
   },
 })
-const { expoClient } = await import("@better-auth/expo/client")
+const { expoClient, storageAdapter } = await import("@better-auth/expo/client")
 const { createAuthClient } = await import("better-auth/client")
 
 // The SDK talks to the same disposable HTTPS server as a real browser. No device is implied.
@@ -89,24 +93,38 @@ try {
     "content-type": "application/json",
   }
   const saved = new Map()
-  const storage = {
+  const deviceStorage = {
     getItem: (key) => saved.get(key) ?? null,
     setItem: (key, value) => saved.set(key, value),
     removeItem: (key) => saved.delete(key),
   }
-  const newAuthClient = () =>
-    createAuthClient({
+  const newAuthClient = () => {
+    const storagePrefix = "follow_selfhost_qa_auth"
+    const cookieKey = `${storagePrefix}_cookie`
+    const storage = createSessionAwareAuthCookieStorage({
+      cookieKey,
+      storage: deviceStorage,
+      onSessionChange() {},
+    })
+    const adapter = storageAdapter(storage)
+    return createAuthClient({
       baseURL: `${origin}/better-auth`,
       fetchOptions: { headers, redirect: "error" },
       plugins: [
+        createMobileAuthCookieSyncPlugin({
+          cookieKey,
+          storage,
+          cookieStorage: { getItem: adapter.getItem, setItem: adapter.setItemAsync },
+        }),
         expoClient({
           scheme: "folo-selfhost-qa",
           cookiePrefix: "folo-selfhost.",
-          storagePrefix: "follow_selfhost_qa_auth",
+          storagePrefix,
           storage,
         }),
       ],
     })
+  }
   const first = newAuthClient()
   const login = await first.signIn.email({ email, password })
   assert.ok(login.data?.user)
