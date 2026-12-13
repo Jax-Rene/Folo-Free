@@ -41,7 +41,7 @@ jobs:
       - name: Install pinned dependencies
         run: |
           npm install --global pnpm@12.5.1 --ignore-scripts
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --ignore-scripts
           npm ci --prefix selfhost --ignore-scripts
       - name: Typechecks and regressions
         run: |
