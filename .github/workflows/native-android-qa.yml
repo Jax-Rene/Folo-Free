@@ -1,7 +1,6 @@
 name: Native Android QA
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
     branches: [feat/self-host, main]
     paths:
       - apps/mobile/**
@@ -69,15 +68,16 @@ jobs:
           assert.equal(config.updates.enabled, false)
           console.log('QA identity', config.android.package, config.version)
           NODE
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
       - name: Build and verify isolated arm64 APK
-        if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" "ndk;27.1.12297006" "ndk;27.0.12077973"
           bash apps/mobile/scripts/build-selfhost-qa.sh
           cd apps/mobile/android/app/build/outputs/apk/release
           shasum -a 256 -c app-release.apk.sha256
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
         with:
           name: native-android-qa-arm64-${{ github.sha }}
           path: |
