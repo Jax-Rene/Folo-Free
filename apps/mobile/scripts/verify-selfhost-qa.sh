@@ -7,8 +7,9 @@ package=$("$tools/aapt" dump badging "$apk" | grep '^package:')
 version=$(node -p "require('./package.json').version")
 [[ "$package" == "package: name='dev.jaxrene.folo.selfhost.qa' versionCode='1' versionName='$version'"* ]]
 echo "$package"
-python3 - "$apk" <<'PY'
+PYTHONPATH=scripts python3 -B - "$apk" <<'PY'
 import re, sys, zipfile
+from qa_bundle_scan import check
 
 with zipfile.ZipFile(sys.argv[1]) as apk:
     root = "assets/html-renderer/"
@@ -25,9 +26,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         if entry.endswith((".keystore", ".jks", ".p12", ".key", "google-services.json", ".env")):
             raise SystemExit("Unexpected private configuration file")
         if entry.startswith("assets/") or entry.endswith(("resources.arsc", ".dex")):
-            data = apk.read(entry)
-            if re.search(rb"https://[a-z0-9.-]+[.]invalid\b|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----|phc_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{35}|sk-[a-zA-Z0-9]{32,}", data):
-                raise SystemExit("Unexpected configuration or key pattern in " + entry)
+            check(apk.read(entry), entry)
     print("Verified React Native bundle and renderer:", *assets)
 PY
 (cd "$(dirname "$apk")" && shasum -a 256 "$(basename "$apk")" | tee "$(basename "$apk").sha256")
