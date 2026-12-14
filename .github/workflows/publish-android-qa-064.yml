@@ -1,0 +1,58 @@
+name: Publish verified Android QA 0.6.4
+on:
+  push:
+    branches: [release/android-qa-v0.6.4]
+    paths: [.github/workflows/publish-android-qa-064.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'Jax-Rene/Folo-Free'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 685b292ef2b3c84673ff3cf470af984bedd46d63
+      TAG: android-qa-v0.6.4
+      APK: Folo-Free-Android-QA-0.6.4.apk
+      SHA: 109ac9bc0685a81c8a7846354ac1dc5e6d5c38d7931a20a357cd5323ed74433b
+    steps:
+      - name: Check source, archive, APK and signature
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = 1e5e267f0871b22ec8936ac7832596bc0c291377
+          gh api "repos/$GH_REPO/actions/artifacts/16716592668" | jq -e '.workflow_run.id == 49211566228 and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/16716592668/zip" > artifact.zip
+          echo "b843b78b8005ccdc27f4fcd6a839e6189ee7e366fd7280813229ad3d733b4804  artifact.zip" | sha256sum -c -
+          unzip -p artifact.zip app-release.apk > "$APK"
+          echo "$SHA  $APK" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --print-certs "$APK" > signer.txt
+          grep -F 'certificate SHA-256 digest: a0ad2b0c79ba7abb7e8e00e831221dfbefe588ce413e45de3eb37257014839d0' signer.txt
+          "$(dirname "$tools")/aapt" dump badging "$APK" > info.txt
+          grep -F "package: name='dev.jaxrene.folo.selfhost.qa' versionCode='1' versionName='0.6.4'" info.txt
+      - name: Publish only this prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          Android 原生测试版，支持与旧版并存。请下载下方的 APK 文件，无需解压。
+
+          首次启动请填写自托管服务的 HTTPS 根地址。服务端需要支持 Android 原生登录并开启 FOLO_NATIVE_READER=1。原版 v1.0.1 服务端不支持此登录方式。
+
+          使用 QA 签名。已在 Android 13 模拟器验证阅读与会话同步，尚未通过真机验收。请使用隔离测试环境和测试账号。
+          NOTES
+          gh release create "$TAG" "$APK" SHA256SUMS --target "$TARGET" --title "Folo Free Android QA 0.6.4" --notes-file notes.md --prerelease --latest=false
+          gh release view "$TAG" --json isDraft,isPrerelease,assets | jq -e '.isPrerelease and (.isDraft | not) and ([.assets[].name] | sort) == [env.APK, "SHA256SUMS"]'
+      - name: Check anonymous download
+        run: |
+          set -euo pipefail
+          mkdir verify
+          cd verify
+          for file in "$APK" SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$file" -o "$file"
+          done
+          cmp SHA256SUMS ../SHA256SUMS
+          sha256sum -c SHA256SUMS
