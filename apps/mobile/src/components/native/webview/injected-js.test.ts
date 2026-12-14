@@ -1,9 +1,9 @@
 import { runInNewContext, Script } from "node:vm"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { getImageProxyUrl } from "../../../lib/img-proxy"
-import { atStart, imageProxyFallback } from "./injected-js"
+import { atStart, imageProxyFallback, readerBridge } from "./injected-js"
 
 type FakeElement = {
   tagName: string
@@ -47,6 +47,21 @@ const installFallback = () => {
     },
   }
 }
+
+it("keeps the QA renderer handshake without a third-party image fallback", () => {
+  const postMessage = vi.fn()
+  const handlers = new Map<string, () => void>()
+  const register = (name: string, fn: () => void) => handlers.set(name, fn)
+  runInNewContext(readerBridge, {
+    window: { addEventListener: register },
+    document: { addEventListener: register },
+    ReactNativeWebView: { postMessage },
+  })
+  handlers.get("DOMContentLoaded")?.()
+  handlers.get("load")?.()
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ type: "ready" }))
+  expect(handlers.has("error")).toBe(false)
+})
 
 describe("imageProxyFallback", () => {
   it("is part of the Android document start script", () => {

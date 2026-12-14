@@ -10,7 +10,7 @@ adb start-server
 [[ -z "$(adb devices | tail -n +2 | tr -d '[:space:]')" ]]
 sudo chgrp "$(id -g)" /dev/kvm
 sudo chmod g+rw /dev/kvm
-image="system-images;android-30;google_apis;x86_64"
+image="system-images;android-33;google_apis;x86_64"
 sdkmanager "$image" emulator platform-tools "platforms;android-36" "build-tools;36.0.0" >/dev/null
 avdmanager create avd --name reader --package "$image" --device pixel_4 <<<no
 emulator @reader -port 5554 -no-snapshot -no-audio -no-window -no-boot-anim \
@@ -44,6 +44,7 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+adb shell dumpsys webviewupdate | grep -F 'Current WebView package' || true
 (cd "$1" && shasum -a 256 -c app-release.apk.sha256)
 # Install the existing standalone app first as a coexistence fixture, never as an artifact.
 keys=$(mktemp -d)

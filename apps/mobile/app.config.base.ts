@@ -255,6 +255,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       const name = typeof plugin === "string" ? plugin : plugin[0]
       return name !== "@react-native-firebase/app"
     })
+    result.plugins?.push(require("./plugins/with-selfhost-android.js"))
   }
 
   if (!selfhost && process.env.PROFILE !== "production") {

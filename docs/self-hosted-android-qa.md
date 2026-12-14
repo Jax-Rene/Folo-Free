@@ -24,7 +24,7 @@
 设置 ANDROID_HOME，接受所需 SDK 许可后运行以下命令。
 
 ```sh
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile --ignore-scripts
 npm ci --prefix selfhost --ignore-scripts
 pnpm --dir apps/mobile run typecheck
 npm --prefix selfhost run typecheck
@@ -50,6 +50,6 @@ bash apps/mobile/scripts/build-selfhost-qa.sh
 5. 核对请求目的地，排查官方登录、遥测、推送和 OTA 流量。
 
 自动回归使用内存数据库和临时 TLS 证书。浏览器检查使用原版 SDK 与独立网页会话。
-独立的 device 任务下载同一份 APK，在一次性 Android 11 模拟器里安装旧客户端和 QA 版，
+独立的 device 任务下载同一份 APK，在一次性 Android 13 模拟器里安装旧客户端和 QA 版，
 只向该模拟器添加本次回环 HTTPS 服务的公有证书。它检查强停后的登录状态、正文显示、
 网页已读状态和会话退出。测试结果以该任务实际通过的步骤为准，仍需另做真机验收。
