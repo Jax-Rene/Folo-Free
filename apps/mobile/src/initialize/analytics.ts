@@ -18,11 +18,13 @@ import PostHog from "posthog-react-native"
 
 import { getDataSettings } from "../atoms/settings/data"
 import { proxyEnv } from "../lib/proxy-env"
+import { selfhostQAOrigin } from "../lib/selfhost-qa"
 
 let posthog: PostHog | null = null
 
 /** Follows the "Send anonymous data" setting for both events and error reports */
 export const setAnonymousDataEnabled = async (enabled: boolean) => {
+  if (selfhostQAOrigin) return
   await Promise.all([
     setAnalyticsCollectionEnabled(getAnalytics(), enabled),
     posthog && (enabled ? posthog.optIn() : posthog.optOut()),
@@ -30,6 +32,7 @@ export const setAnonymousDataEnabled = async (enabled: boolean) => {
 }
 
 export const initAnalytics = async () => {
+  if (selfhostQAOrigin) return
   const analytics = getAnalytics()
   setFirebaseTracker({
     logEvent: (name, properties) => logEvent(analytics, name, properties),

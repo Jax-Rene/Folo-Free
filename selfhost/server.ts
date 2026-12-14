@@ -78,6 +78,7 @@ const lifetime = 7 * 86400
 type Config = {
   password: string
   email?: string
+  nativeReader?: boolean
   origin?: string
   key?: string
   model?: string
@@ -91,6 +92,28 @@ export function createApp(store: Store, config: Config) {
   const model = config.model || "deepseek-flash"
   const ai = createAI(store, config.key || "", model, config.send)
   const sessions = new Map<string, number>()
+  const nativeSessions = new Map<string, number>()
+  const nativeRoutes = new Set([
+    "POST /better-auth/sign-in/email",
+    "GET /better-auth/get-session",
+    "POST /better-auth/sign-out",
+    "GET /status/configs",
+    "GET /settings",
+    "GET /actions",
+    "GET /sync/state",
+    "GET /subscriptions",
+    "GET /feeds",
+    "GET /entries",
+    "POST /entries",
+    "POST /entries/stream",
+    "GET /entries/check-new",
+    "GET /reads",
+    "GET /reads/total-count",
+    "POST /reads",
+    "DELETE /reads",
+    "POST /reads/all",
+    "GET /collections",
+  ])
   const attempts = new Map<string, { start: number; count: number }>()
   const user = {
     id: "10001",
@@ -135,7 +158,27 @@ export function createApp(store: Store, config: Config) {
       (req.headers["sec-fetch-site"] === "cross-site" && method !== "GET")
     )
       throw new Problem(403, "Invalid origin")
+    const native = req.headers["x-folo-native"] !== undefined
+    if (native) {
+      // This profile must never accept browser cookies or bypass the browser Origin check.
+      if (
+        req.headers["x-folo-native"] !== "android-reader-v1" ||
+        !config.nativeReader ||
+        !origin?.startsWith("https:") ||
+        req.headers.origin ||
+        req.headers.referer ||
+        req.headers["sec-fetch-site"] ||
+        !["folo-selfhost-qa://", "folo-selfhost-qa:///"].includes(
+          String(req.headers["expo-origin"]),
+        )
+      ) {
+        throw new Problem(403, "Native reader is not available for this request")
+      }
+      if (!nativeRoutes.has(route)) throw new Problem(404, "Unsupported native reader route")
+      res.setHeader("x-folo-native", "android-reader-v1")
+    }
     if (
+      !native &&
       method !== "GET" &&
       req.headers.origin !== expected &&
       req.headers["x-folo-client"] !== "local"
@@ -152,21 +195,25 @@ export function createApp(store: Store, config: Config) {
       return file(res, web, path)
     if (["GET /local/app.css", "GET /local/app.js"].includes(route))
       return file(res, local, path.slice(6))
-    const token = req.headers.cookie?.match(/(?:^|;\s*)ff_session=([a-f0-9]{64})(?:;|$)/)?.[1] || ""
-    const expiry = sessions.get(token) ?? 0
+    const sessionStore = native ? nativeSessions : sessions
+    const tokenPattern = native
+      ? /(?:^|;\s*)folo-selfhost\.session_token=([a-f0-9]{64})(?:;|$)/
+      : /(?:^|;\s*)ff_session=([a-f0-9]{64})(?:;|$)/
+    const token = req.headers.cookie?.match(tokenPattern)?.[1] || ""
+    const expiry = sessionStore.get(token) ?? 0
     const signedIn = expiry > Date.now()
     const cookie = (id: string) =>
       res.setHeader(
         "Set-Cookie",
-        `ff_session=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${
+        `${native ? "folo-selfhost.session_token" : "ff_session"}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${
           id ? lifetime : 0
         }${expected.startsWith("https:") ? "; Secure" : ""}`,
       )
     if (route === "GET /login") return signedIn ? redirect("/") : file(res, local, "/login.html")
     if (route === "POST /better-auth/sign-out") {
-      sessions.delete(token)
+      sessionStore.delete(token)
       cookie("")
-      res.setHeader("Clear-Site-Data", '"cache", "storage"')
+      if (!native) res.setHeader("Clear-Site-Data", '"cache", "storage"')
       return ok()
     }
     if (route === "POST /better-auth/sign-in/email") {
@@ -182,14 +229,14 @@ export function createApp(store: Store, config: Config) {
           Buffer.from(hash(String(input.password))),
           Buffer.from(hash(config.password)),
         ) ||
-        (input.email !== undefined && input.email !== email)
+        ((native || input.email !== undefined) && input.email !== email)
       )
         throw new Problem(401, "Invalid credentials")
       attempts.delete(ip)
-      sessions.delete(token)
-      for (const [k, v] of sessions) if (v <= nowMs) sessions.delete(k)
+      sessionStore.delete(token)
+      for (const [k, v] of sessionStore) if (v <= nowMs) sessionStore.delete(k)
       const key = randomBytes(32).toString("hex")
-      sessions.set(key, nowMs + lifetime * 1000)
+      sessionStore.set(key, nowMs + lifetime * 1000)
       cookie(key)
       return json({ user, redirect: false })
     }
@@ -474,6 +521,8 @@ if (import.meta.main) {
   const app = createApp(store, {
     password: env.FOLO_PASSWORD || "",
     origin: env.FOLO_ORIGIN,
+    email: env.FOLO_READER_EMAIL,
+    nativeReader: env.FOLO_NATIVE_READER === "1",
     key: env.DEEPSEEK_API_KEY,
     model: env.DEEPSEEK_MODEL,
   })

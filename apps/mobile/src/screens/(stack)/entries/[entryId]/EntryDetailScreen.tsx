@@ -37,6 +37,7 @@ import { Eye2CuteReIcon } from "@/src/icons/eye_2_cute_re"
 import { openLink } from "@/src/lib/native"
 import { ScreenItemContext } from "@/src/lib/navigation/ScreenItemContext"
 import type { NavigationControllerView } from "@/src/lib/navigation/types"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { isWebUrl } from "@/src/lib/web-url"
 import {
   EntryContentContext,
@@ -347,11 +348,12 @@ const EntryInfo = ({ entryId }: { entryId: string }) => {
     publishedAt: state.publishedAt,
     feedId: state.feedId,
   }))
-  const isLoggedIn = useIsLoggedIn()
+  const showHistory = useIsLoggedIn() && !isSelfhostQA
   const feed = useFeedById(entry?.feedId)
   const feedTitle = usePreferredFeedTitle(entry?.feedId)
   const secondaryLabelColor = useColor("secondaryLabel")
-  const readCount = useEntryReadHistory(entryId, 20, isLoggedIn)?.entryReadHistories?.readCount ?? 0
+  const readCount =
+    useEntryReadHistory(entryId, 20, showHistory)?.entryReadHistories?.readCount ?? 0
   const hideRecentReader = useUISettingKey("hideRecentReader")
   if (!entry) return null
   const { publishedAt } = entry
@@ -372,7 +374,7 @@ const EntryInfo = ({ entryId }: { entryId: string }) => {
           className="text-xs leading-tight text-secondary-label"
         />
       </View>
-      {isLoggedIn && !hideRecentReader && (
+      {showHistory && !hideRecentReader && (
         <View className="flex flex-row items-center gap-1">
           <Eye2CuteReIcon width={16} height={16} color={secondaryLabelColor} />
           <Text className="text-xs leading-tight text-secondary-label">{readCount}</Text>

@@ -9,6 +9,7 @@ import { getE2EEnvProfile } from "./e2e-config"
 import { JotaiPersistSyncStorage } from "./jotai"
 import { reloadApp } from "./reload-app"
 import { safeSecureStore } from "./secure-store"
+import { selfhostQAOrigin } from "./selfhost-qa"
 
 const getForcedEnvProfile = (): keyof typeof envProfileMap | null => {
   const profile = getE2EEnvProfile()
@@ -43,6 +44,10 @@ export const proxyEnv = new Proxy(
   {},
   {
     get(target, prop) {
+      if (selfhostQAOrigin) {
+        if (prop === "API_URL" || prop === "WEB_URL") return selfhostQAOrigin
+        return undefined
+      }
       const profile = getEnvProfile() as keyof typeof envProfileMap
       const envProfiles = getEnvProfiles__dangerously()
       const envMap = envProfiles[profile]

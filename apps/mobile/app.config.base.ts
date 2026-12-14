@@ -64,6 +64,7 @@ export const resolveRuntimeVersion = ({
 
 export default ({ config }: ConfigContext): ExpoConfig => {
   const profile = process.env.PROFILE || "production"
+  const selfhost = profile === "selfhost-android-qa"
   const channelName = channelNameMap[profile] || channelNameMap.production
   const runtimeVersion = resolveRuntimeVersion({
     isDevelopment: isDevelopmentRuntime({
@@ -236,7 +237,28 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ],
   }
 
-  if (process.env.PROFILE !== "production") {
+  if (selfhost) {
+    result.name = "Folo Self-host QA"
+    result.slug = "folo-selfhost-qa"
+    result.scheme = "folo-selfhost-qa"
+    result.platforms = ["android"]
+    result.owner = undefined
+    result.extra = {}
+    result.updates = { enabled: false }
+    result.android = {
+      ...result.android,
+      package: "dev.jaxrene.folo.selfhost.qa",
+      allowBackup: false,
+      googleServicesFile: undefined,
+    }
+    result.plugins = result.plugins?.filter((plugin) => {
+      const name = typeof plugin === "string" ? plugin : plugin[0]
+      return name !== "@react-native-firebase/app" && name !== "expo-notifications"
+    })
+    result.plugins?.push(require("./plugins/with-selfhost-android.js"))
+  }
+
+  if (!selfhost && process.env.PROFILE !== "production") {
     result.plugins ||= []
     result.plugins.push(require("./plugins/android-trust-user-certs.js"))
   }

@@ -11,6 +11,7 @@ import { Image } from "react-native"
 
 import { isAndroid, isNative } from "@/src/lib/platform"
 import { proxyEnv } from "@/src/lib/proxy-env"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { toast } from "@/src/lib/toast"
 
 const buildSafeHeaders = createBuildSafeHeaders(proxyEnv.WEB_URL, [
@@ -62,7 +63,8 @@ export const getAllSources = (
     },
   }
 
-  if (!proxy?.height && !proxy?.width) {
+  // Never forward the configured server URL to an upstream image proxy.
+  if (isSelfhostQA || (!proxy?.height && !proxy?.width)) {
     return [safeSource, safeSource] as const
   }
 

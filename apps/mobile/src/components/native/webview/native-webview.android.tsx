@@ -10,10 +10,11 @@ import type { WebViewNavigation, WebViewProps } from "react-native-webview"
 import WebView from "react-native-webview"
 
 import { openLink } from "@/src/lib/native"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 
 import { useLightboxControls } from "../../ui/lightbox/lightboxState"
 import { htmlUrl } from "./constants"
-import { atEnd, atStart } from "./injected-js"
+import { atEnd, atStart, readerBridge } from "./injected-js"
 
 type WebViewRef = WebView<WebViewProps>
 
@@ -26,23 +27,29 @@ const setWebview = (webview: WebViewRef | null) => {
 export const injectJavaScript = (js: string) => {
   const webview = jotaiStore.get(webviewAtom)
   if (!webview) {
-    console.warn("WebView not ready, injecting JavaScript failed", js)
+    console.warn("WebView not ready, injecting JavaScript failed")
     return
   }
   return webview.injectJavaScript(js)
-}
-
-const onLoadEnd = () => {
-  injectJavaScript(atEnd)
 }
 
 export const NativeWebView: React.ComponentType<
   ViewProps & {
     onContentHeightChange?: (e: { nativeEvent: { height: number } }) => void
     onSeekAudio?: (e: { time: number }) => void
+    onRendererReady?: () => void
     url?: string
   }
-> = ({ onContentHeightChange, onSeekAudio }) => {
+> = ({ onContentHeightChange, onSeekAudio, onRendererReady }) => {
+  const readyRef = useRef(false)
+  const notifyReady = useCallback(
+    (url: string) => {
+      if (url !== htmlUrl || readyRef.current) return
+      readyRef.current = true
+      onRendererReady?.()
+    },
+    [onRendererReady],
+  )
   const webViewRef = useRef<WebViewRef | null>(null)
   const { onNavigationStateChange } = useWebViewNavigation({ webViewRef })
   const { openLightbox } = useLightboxControls()
@@ -50,6 +57,7 @@ export const NativeWebView: React.ComponentType<
   return (
     <WebView<WebViewProps>
       ref={(webview) => {
+        webViewRef.current = webview
         setWebview(webview)
       }}
       style={styles.webview}
@@ -58,13 +66,13 @@ export const NativeWebView: React.ComponentType<
       // Open chrome://inspect/#devices, or Development menu on Safari to debug the WebView.
       // https://github.com/react-native-webview/react-native-webview/blob/master/docs/Debugging.md#debugging-webview-contents
       webviewDebuggingEnabled={__DEV__}
-      sharedCookiesEnabled
+      sharedCookiesEnabled={!isSelfhostQA}
       originWhitelist={["*"]}
       allowUniversalAccessFromFileURLs
       // startInLoadingState
       allowsBackForwardNavigationGestures
       allowsFullscreenVideo
-      injectedJavaScriptBeforeContentLoaded={atStart}
+      injectedJavaScriptBeforeContentLoaded={isSelfhostQA ? readerBridge : atStart}
       // setSupportMultipleWindows={false}
       onOpenWindow={(e) => {
         const { targetUrl } = e.nativeEvent
@@ -73,12 +81,23 @@ export const NativeWebView: React.ComponentType<
         }
       }}
       onNavigationStateChange={onNavigationStateChange}
-      onLoadEnd={onLoadEnd}
+      onLoadStart={() => {
+        readyRef.current = false
+      }}
+      onLoadEnd={({ nativeEvent }) => {
+        if (nativeEvent.url !== htmlUrl) return
+        webViewRef.current?.injectJavaScript(atEnd)
+        notifyReady(nativeEvent.url)
+      }}
       onMessage={useTypeScriptHappyCallback(
         (e) => {
           const message = e.nativeEvent.data
           const parsed = JSON.parse(message)
           switch (parsed.type) {
+            case "ready": {
+              notifyReady(e.nativeEvent.url)
+              return
+            }
             case "setContentHeight": {
               onContentHeightChange?.({
                 nativeEvent: { height: parsed.payload },
@@ -116,7 +135,7 @@ export const NativeWebView: React.ComponentType<
             // No default
           }
         },
-        [onContentHeightChange, onSeekAudio, openLightbox],
+        [notifyReady, onContentHeightChange, onSeekAudio, openLightbox],
       )}
     />
   )

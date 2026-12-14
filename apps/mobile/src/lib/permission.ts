@@ -3,9 +3,11 @@ import { t } from "i18next"
 import { Platform } from "react-native"
 
 import { getUISettings } from "../atoms/settings/ui"
+import { isSelfhostQA } from "./selfhost-config"
 import { toast } from "./toast"
 
 export async function requestNotificationPermission() {
+  if (isSelfhostQA) return false
   if (Platform.OS === "android") {
     Notifications.setNotificationChannelAsync("default", {
       name: "default",
@@ -36,6 +38,7 @@ export async function setBadgeCountAsyncWithPermission(
   badgeCount: number,
   { skipSettingCheck = false }: { skipSettingCheck?: boolean } = {},
 ) {
+  if (isSelfhostQA) return false
   const { showUnreadCountBadgeMobile } = getUISettings()
   if (!showUnreadCountBadgeMobile && !skipSettingCheck) {
     return false

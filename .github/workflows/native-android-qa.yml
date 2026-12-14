@@ -1,0 +1,157 @@
+name: Native Android QA
+on:
+  pull_request:
+    branches: [feat/self-host, main]
+    paths:
+      - apps/mobile/**
+      - packages/**
+      - locales/**
+      - patches/**
+      - package.json
+      - pnpm-workspace.yaml
+      - selfhost/**
+      - compose.yaml
+      - pnpm-lock.yaml
+      - .github/workflows/native-android-qa.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: android-reader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_NO_DOTENV: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install pinned dependencies
+        run: |
+          npm install --global pnpm@12.5.1 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          npm ci --prefix selfhost --ignore-scripts
+      - name: Typechecks and regressions
+        run: |
+          pnpm --dir apps/mobile run typecheck
+          npm --prefix selfhost run typecheck
+          pnpm --dir apps/mobile run test
+          npm --prefix selfhost test
+          CHROMIUM_PATH=$(command -v google-chrome) node selfhost/test/android-web.mjs
+      - name: Check native app identity before packaging
+        working-directory: apps/mobile
+        env:
+          PROFILE: selfhost-android-qa
+          NODE_ENV: production
+        run: |
+          pnpm exec expo config --type public --json > "$RUNNER_TEMP/native-config.json"
+          node - "$RUNNER_TEMP/native-config.json" <<'NODE'
+          const assert = require('node:assert/strict')
+          const config = require(process.argv[2])
+          assert.equal(config.android.package, 'dev.jaxrene.folo.selfhost.qa')
+          assert.equal(config.version, require('./package.json').version)
+          assert.equal(config.scheme, 'folo-selfhost-qa')
+          assert.equal(config.android.googleServicesFile, undefined)
+          assert.equal(config.android.allowBackup, false)
+          assert.equal(config.updates.enabled, false)
+          console.log('QA identity', config.android.package, config.version)
+          NODE
+      # A test-only retry must exercise the same signed package. Restrict reuse
+      # to this repo, branch, workflow, and byte-identical application inputs.
+      - name: Find a recent QA artifact for unchanged application sources
+        id: prior
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=50" > "$RUNNER_TEMP/previous.json"
+          jq -r --arg branch "$GITHUB_HEAD_REF" '
+            .artifacts[] | select(.expired == false and (.created_at | fromdateiso8601) > (now - 86400))
+            | select(.workflow_run.head_branch == $branch and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | select(.name | test("^native-android-qa-[0-9a-f]{40}$"))
+            | [.workflow_run.id, .workflow_run.head_sha, .name] | @tsv' "$RUNNER_TEMP/previous.json" |
+          while read -r run sha name; do
+            git merge-base --is-ancestor "$sha" HEAD || continue
+            git diff --quiet "$sha" HEAD -- . ':(exclude)selfhost/test/**' ':(exclude).github/workflows/native-android-qa.yml' || continue
+            [[ $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path') == ".github/workflows/native-android-qa.yml" ]] || continue
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "artifact=$name" >> "$GITHUB_OUTPUT"
+            break
+          done
+      - uses: actions/download-artifact@v4
+        if: steps.prior.outputs.run
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.prior.outputs.run }}
+          name: ${{ steps.prior.outputs.artifact }}
+          path: apps/mobile/android/app/build/outputs/apk/release
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.prior.outputs.run == ''
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+      - name: Build and verify isolated Android APK
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ -n "${{ steps.prior.outputs.run }}" ]]; then
+            "$manager" "build-tools;36.0.0"
+            (cd apps/mobile/android/app/build/outputs/apk/release && shasum -a 256 -c app-release.apk.sha256)
+            (cd apps/mobile && bash scripts/verify-selfhost-qa.sh android/app/build/outputs/apk/release/app-release.apk)
+          else
+            "$manager" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" "ndk;27.1.12297006" "ndk;27.0.12077973"
+            bash apps/mobile/scripts/build-selfhost-qa.sh
+          fi
+          cd apps/mobile/android/app/build/outputs/apk/release
+          shasum -a 256 -c app-release.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-android-qa-${{ github.sha }}
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  device:
+    name: Android emulator and browser sync
+    needs: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-android-qa-${{ github.sha }}
+          path: ${{ runner.temp }}/reader-package
+      - name: Install test dependencies and run the same APK on a fresh emulator
+        run: |
+          npm install --global pnpm@12.5.1 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          npm ci --prefix selfhost --ignore-scripts
+          bash selfhost/test/android-emulator.sh "$RUNNER_TEMP/reader-package"

@@ -6,6 +6,7 @@ export const NativeWebView: React.ComponentType<
   ViewProps & {
     onContentHeightChange?: (e: { nativeEvent: { height: number } }) => void
     onSeekAudio?: (e: { time: number }) => void
+    onRendererReady?: () => void
     url?: string
   }
 > = requireNativeView("FOSharedWebView")
