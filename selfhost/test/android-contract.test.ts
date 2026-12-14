@@ -96,6 +96,10 @@ for (const nativeReader of [false, true]) {
       return cookie
     }
     const qa = { "x-folo-native": "android-reader-v1", "expo-origin": "folo-selfhost-qa://" }
+    const probe = await fetch(`${base}/better-auth/get-session`, { headers: qa })
+    assert.equal(probe.status, nativeReader ? 401 : 403)
+    assert.equal(probe.headers.get("x-folo-native"), nativeReader ? "android-reader-v1" : null)
+    assert.equal(probe.headers.get("set-cookie"), null)
     assert.equal((await signin(qa, randomUUID())).status, nativeReader ? 401 : 403)
     const response = await signin(qa)
     if (nativeReader) assert.match(response.headers.get("set-cookie") || "", /HttpOnly;.*Secure/)

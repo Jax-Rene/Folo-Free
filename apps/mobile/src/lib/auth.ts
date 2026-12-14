@@ -24,6 +24,7 @@ import { getClientId, getSessionId } from "./client-session"
 import { scheduleLocalDataReset } from "./local-data-reset"
 import { getUserAgent } from "./native/user-agent"
 import { Navigation } from "./navigation/Navigation"
+import { trackFetch } from "./network-activity"
 import { getEnvProfile, proxyEnv } from "./proxy-env"
 import { unregisterPushToken } from "./push-token"
 import { queryClient } from "./query-client"
@@ -173,7 +174,7 @@ export const authClient = createAuthClient<MobileAuthClientOptions>({
   },
   fetchOptions: {
     cache: "no-store",
-    ...(selfhostQAOrigin ? { customFetchImpl: selfhostQAFetch } : {}),
+    ...(selfhostQAOrigin ? { customFetchImpl: trackFetch(selfhostQAFetch) } : {}),
     // Learn more: https://better-fetch.vercel.app/docs/hooks
     onRequest: async (ctx) => {
       const headers = createMobileAPIHeaders({

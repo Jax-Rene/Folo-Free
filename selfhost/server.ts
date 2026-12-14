@@ -175,6 +175,7 @@ export function createApp(store: Store, config: Config) {
         throw new Problem(403, "Native reader is not available for this request")
       }
       if (!nativeRoutes.has(route)) throw new Problem(404, "Unsupported native reader route")
+      res.setHeader("x-folo-native", "android-reader-v1")
     }
     if (
       !native &&
