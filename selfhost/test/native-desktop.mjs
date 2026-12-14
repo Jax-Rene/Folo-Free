@@ -6,6 +6,7 @@ import { createServer } from "node:https"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setDefaultCACertificates } from "node:tls"
+
 import { createApp } from "../server.ts"
 import { Store } from "../store.ts"
 
@@ -48,8 +49,8 @@ try {
   setDefaultCACertificates([cert.toString()])
   server = createServer({ cert, key: readFileSync(key) })
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const origin = "https://127.0.0.1:" + server.address().port
-  const app = createApp(store, { password, email: randomUUID() + "@example.org", origin })
+  const origin = `https://127.0.0.1:${server.address().port}`
+  const app = createApp(store, { password, email: `${randomUUID()}@example.org`, origin })
   await store.subscribe({ url: "https://example.org/feed.xml", title: "Fixture", category: "" })
   store.db.prepare("UPDATE articles SET description = ?").run("Preview only")
   let redirected = false,
@@ -86,7 +87,7 @@ try {
     await new Promise((resolve, reject) => {
       child.on("error", reject)
       child.on("exit", (code) =>
-        code === 0 ? resolve() : reject(new Error(name + " failed, code " + code)),
+        code === 0 ? resolve() : reject(new Error(`${name} failed, code ${code}`)),
       )
       child.stdin.end(
         JSON.stringify({

@@ -49,6 +49,14 @@ jobs:
           xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,Fixture}.swift -o "$RUNNER_TEMP/fixture"
           node selfhost/test/native-desktop.mjs "$RUNNER_TEMP/fixture"
           bash apps/native-desktop/macos/build.sh "$PWD/out"
+          ditto -x -k out/FoloQA-macos.zip "$RUNNER_TEMP/smoke"
+          app="$RUNNER_TEMP/smoke/Folo Free QA.app"
+          codesign --verify --strict "$app"
+          "$app/Contents/MacOS/FoloQA" &
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          kill "$pid"
       - uses: actions/setup-dotnet@v5
         if: runner.os == 'Windows'
         with:
@@ -68,6 +76,15 @@ jobs:
           Compress-Archive package/FoloQA.exe out/FoloQA-windows-x64.zip
           $hash = (Get-FileHash out/FoloQA-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
           "$hash  FoloQA-windows-x64.zip" | Set-Content out/FoloQA-windows-x64.zip.sha256 -Encoding ascii
+          Expand-Archive out/FoloQA-windows-x64.zip smoke
+          $app = Start-Process ./smoke/FoloQA.exe -PassThru
+          try {
+            if (!$app.WaitForInputIdle(30000)) { throw "WPF failed to become ready" }
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding) { throw "WPF startup failed" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: FoloQA-${{ runner.os }}

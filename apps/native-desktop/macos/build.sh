@@ -23,7 +23,7 @@ for arch in arm64 x86_64; do
   xcrun swiftc -O -warnings-as-errors -enable-bare-slash-regex -target "$arch-apple-macos14" Reader.swift App.swift -o "$out/$arch"
 done
 xcrun lipo -create "$out/arm64" "$out/x86_64" -output "$app/Contents/MacOS/FoloQA"
-xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/FoloQA"
+xcrun lipo "$app/Contents/MacOS/FoloQA" -verify_arch arm64 x86_64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 cd "$out"
