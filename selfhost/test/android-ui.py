@@ -50,9 +50,36 @@ def tap(node):
     adb("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
+def boot_diagnostics():
+    # Called only on first launch before typing any fixture data into the app.
+    pid = adb("pidof", APP, "||", "true")
+    if not pid.isdigit():
+        print("No live QA process", flush=True)
+        return
+    logs = adb("logcat", "-d", "--pid", pid, "-v", "brief")
+    tags = re.findall(r"^[A-Z]/([a-zA-Z0-9._-]+)", logs, re.M)
+    print("Startup tags", sorted(set(tags))[:90], flush=True)
+    seen = set()
+    for line in logs.splitlines():
+        if not re.search(r"^[EFW]/|ReactNative|^./Expo|^./SoLoader", line):
+            continue
+        if re.search(r"key|token|auth|password|cookie|address=|credential|secret|://|@[^0-9]", line, re.I):
+            continue
+        # Only short words, identifiers and numeric locations, no literals or paths.
+        words = re.findall(r"(?<![\w/-])[a-zA-Z_.]{2,30}(?![\w/-])|\b\d{1,8}:\d{1,8}\b", line)
+        summary = " ".join(words[:24])
+        if summary and summary not in seen and len(seen) < 65:
+            print("Startup event", summary, flush=True)
+            seen.add(summary)
+    views = adb("dumpsys", "activity", "top")
+    print("Native surface", re.findall(r"ReactSurfaceView\{[^\n}]*?([0-9]+,[0-9]+-[0-9]+,[0-9]+)", views), flush=True)
+    threads = adb("ps", "-T", "-p", pid, "-o", "NAME,STAT", "||", "true")
+    print("Threads", re.findall(r"(?:mqt_\w+|create_react\w*|js_thread\w*|ReactNative\w*)\s+\w+", threads)[:12], flush=True)
+
+
 def diagnostics():
     # No raw logs, window text, input values, screenshots or URLs leave the runner.
-    logs = adb("logcat", "-d", "-t", "2000", "-v", "brief")
+    logs = adb("logcat", "-d", "-v", "brief", "ReactNativeJS:V", "AndroidRuntime:E", "ReactNative:E", "'*:S'")
     print("Process present", bool(adb("pidof", APP, "||", "true")), flush=True)
     faults = re.findall(r"\b(?:[a-zA-Z0-9_.]+(?:Exception|Error)|SIG[A-Z]{3,7})\b", logs)
     frames = re.findall(r"(?:index\.android\.bundle:|@|address at )\d+:\d+", logs)
@@ -156,8 +183,14 @@ def main():
             and re.fullmatch(r"[A-Za-z0-9-]{12,128}", fixture["password"])):
         raise RuntimeError("Invalid disposable fixture")
 
+    adb("logcat", "-G", "8M", "||", "true")
     adb("logcat", "-c")
     launch()
+    try:
+        element("qa-origin", timeout=65)
+    except RuntimeError:
+        boot_diagnostics()
+        raise
     fill("qa-origin", fixture["origin"])
     tap(element("qa-continue"))
     fill("login-email-input", fixture["email"])
