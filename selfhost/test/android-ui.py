@@ -93,7 +93,8 @@ def reader_diagnostics(pid):
                "stop ", "force-stop", "webview", "updated", "crash", "empty", "binder")
     for line in events.splitlines():
         if APP in line and ("am_kill" in line or "am_crash" in line):
-            print("Activity event", [k for k in reasons if k in line.lower()], flush=True)
+            providers = re.findall(r"\b(?:com\.android|com\.google|android|org\.chromium)\.[a-zA-Z.]+", line)
+            print("Activity event", [k for k in reasons if k in line.lower()], providers, flush=True)
     logs = adb("logcat", "-b", "all", "-d", "-v", "brief")
     if pid.isdigit():
         logs = "\n".join(line for line in logs.splitlines() if "(" + pid + ")" in line.replace(" ", ""))
@@ -247,7 +248,6 @@ def main():
 
     launch()
     wait("restored timeline", article, timeout=75)
-    print("PASS Android session restored", flush=True)
     time.sleep(3)
     pid = adb("pidof", "-s", APP, "||", "true")
     print("Reader process before tap", pid.isdigit(), flush=True)
@@ -257,7 +257,9 @@ def main():
     try:
         if not pid.isdigit():
             raise RuntimeError("No restored reader process")
-        tap(wait("stable timeline", article))
+        restored = wait("stable timeline", article)
+        print("PASS Android session restored", flush=True)
+        tap(restored)
         wait("article renderer", paragraph)
         print("PASS Android article rendered", flush=True)
         adb("input", "keyevent", "BACK")

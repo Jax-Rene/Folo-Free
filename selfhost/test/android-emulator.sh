@@ -10,11 +10,12 @@ adb start-server
 [[ -z "$(adb devices | tail -n +2 | tr -d '[:space:]')" ]]
 sudo chgrp "$(id -g)" /dev/kvm
 sudo chmod g+rw /dev/kvm
-image="system-images;android-33;google_apis;x86_64"
+# Use stock AOSP, without Google services or a Play account.
+image="system-images;android-33;default;x86_64"
 sdkmanager "$image" emulator platform-tools "platforms;android-36" "build-tools;36.0.0" >/dev/null
 avdmanager create avd --name reader --package "$image" --device pixel_4 <<<no
 emulator @reader -port 5554 -no-snapshot -no-audio -no-window -no-boot-anim \
-  -gpu swiftshader_indirect -writable-system -memory 3072 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+  -gpu swiftshader_indirect -writable-system -memory 4096 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
 boot() {
@@ -44,6 +45,7 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+timeout 90 adb shell am wait-for-broadcast-idle >/dev/null
 adb shell dumpsys webviewupdate | grep -F 'Current WebView package' || true
 (cd "$1" && shasum -a 256 -c app-release.apk.sha256)
 # Install the existing standalone app first as a coexistence fixture, never as an artifact.
