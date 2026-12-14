@@ -26,7 +26,10 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         if entry.endswith((".keystore", ".jks", ".p12", ".key", "google-services.json", ".env")):
             raise SystemExit("Unexpected private configuration file")
         if entry.startswith("assets/") or entry.endswith(("resources.arsc", ".dex")):
-            check(apk.read(entry), entry)
+            data = apk.read(entry)
+            if entry.endswith(".dex") and b"Lio/invertase/firebase/" in data:
+                raise SystemExit("Unexpected React Native Firebase module in " + entry)
+            check(data, entry)
     print("Verified React Native bundle and renderer:", *assets)
 PY
 (cd "$(dirname "$apk")" && shasum -a 256 "$(basename "$apk")" | tee "$(basename "$apk").sha256")

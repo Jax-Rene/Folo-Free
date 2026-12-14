@@ -253,7 +253,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     }
     result.plugins = result.plugins?.filter((plugin) => {
       const name = typeof plugin === "string" ? plugin : plugin[0]
-      return name !== "@react-native-firebase/app"
+      return name !== "@react-native-firebase/app" && name !== "expo-notifications"
     })
     result.plugins?.push(require("./plugins/with-selfhost-android.js"))
   }

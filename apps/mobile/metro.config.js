@@ -28,8 +28,13 @@ config.watchFolders = Array.from(
 )
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
-  if (process.env.PROFILE === "selfhost-android-qa" && moduleName === "@follow/shared/env.rn") {
-    return { type: "sourceFile", filePath: path.resolve(__dirname, "src/lib/selfhost-env.ts") }
+  if (process.env.PROFILE === "selfhost-android-qa") {
+    if (moduleName === "@follow/shared/env.rn") {
+      return { type: "sourceFile", filePath: path.resolve(__dirname, "src/lib/selfhost-env.ts") }
+    }
+    if (moduleName.startsWith("@react-native-firebase/") || moduleName === "expo-notifications") {
+      return { type: "empty" }
+    }
   }
   const result = context.resolveRequest(context, moduleName, platform)
   if (result.type === "sourceFile") {
