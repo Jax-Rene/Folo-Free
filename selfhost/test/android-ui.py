@@ -28,11 +28,20 @@ def screen():
     start, end = xml.find("<hierarchy"), xml.find("</hierarchy>")
     if start < 0 or end < 0:
         return []
-    return list(ET.fromstring(xml[start:end + len("</hierarchy>")]).iter("node"))
+    hierarchy = ET.fromstring(xml[start:end + len("</hierarchy>")])
+    # Android may expose the prior screen or a clipped settings row with
+    # zero-size bounds during a transition. Wait for actual controls instead.
+    return [node for node in hierarchy.iter("node") if visible(node)]
 
 
 def bounds(node):
     return tuple(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
+
+
+def visible(node):
+    rect = bounds(node)
+    return (len(rect) == 4 and rect[2] > max(0, rect[0]) and rect[3] > max(0, rect[1])
+            and node.get("visible-to-user") != "false")
 
 
 def label(node):
@@ -267,6 +276,7 @@ def main():
         render_failed = True
         reader_diagnostics(pid)
         launch()
+    time.sleep(1)
     tap(element("tab-SettingsTabScreen"))
     element("settings-general-link")
     # A partly visible row can still be behind the floating tab bar.
@@ -275,7 +285,8 @@ def main():
     if bounds(row)[3] > y * 0.78:
         adb("input", "swipe", str(x // 2), str(y * 2 // 3), str(x // 2), str(y // 3), "500")
         time.sleep(1)
-    tap(element("settings-sign-out"))
+    tap(element("settings-sign-out", scroll=True))
+    time.sleep(1)
     tap(wait("sign-out dialog", confirm))
     element("login-email-input")
     launch()
