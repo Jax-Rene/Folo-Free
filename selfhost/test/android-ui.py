@@ -50,6 +50,25 @@ def tap(node):
     adb("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
+def diagnostics():
+    # No raw logs, window text, input values, screenshots or URLs leave the runner.
+    logs = adb("logcat", "-d", "-t", "2000", "-v", "brief")
+    print("Process present", bool(adb("pidof", APP, "||", "true")), flush=True)
+    faults = re.findall(r"\b(?:[a-zA-Z0-9_.]+(?:Exception|Error)|SIG[A-Z]{3,7})\b", logs)
+    frames = re.findall(r"(?:index\.android\.bundle:|@|address at )\d+:\d+", logs)
+    identifiers = re.findall(
+        r"(?:Cannot find native module |Property |Cannot read property |Unable to resolve module )"
+        r"['\"]([A-Za-z_.-]{1,35})['\"]", logs)
+    events = ("ReactNativeJS", "FATAL EXCEPTION", "Unable to load script", "has not been registered",
+              "Unable to start activity", "is not a function", "Running \"main\"", "ANR in " + APP,
+              "Failed to load", "Unable to create", "ViewManager", "SoLoader", "SplashScreen")
+    print("Runtime", sorted(set(faults))[-24:], frames[:10], identifiers[:8], flush=True)
+    print("Events", [event for event in events if event in logs], flush=True)
+    views = adb("dumpsys", "activity", "top")
+    print("View classes", sorted(set(re.findall(
+        r"\b((?:com\.facebook|android\.widget|expo\.modules)[.A-Za-z0-9_$]+)\{", views)))[:45], flush=True)
+
+
 def wait(step, match, timeout=45, scroll=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -76,6 +95,7 @@ def wait(step, match, timeout=45, scroll=False):
     known = sorted(x for x in ids if re.fullmatch(r"(?:qa|login|settings|tab|timeline)-[a-zA-Z-]+", x))
     classes = sorted({n.get("class", "") for n in nodes if n.get("package") == APP})
     print("Last screen", known, classes, flush=True)
+    diagnostics()
     raise RuntimeError("Timeout at " + step)
 
 
@@ -136,6 +156,7 @@ def main():
             and re.fullmatch(r"[A-Za-z0-9-]{12,128}", fixture["password"])):
         raise RuntimeError("Invalid disposable fixture")
 
+    adb("logcat", "-c")
     launch()
     fill("qa-origin", fixture["origin"])
     tap(element("qa-continue"))
