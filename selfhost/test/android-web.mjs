@@ -131,7 +131,7 @@ try {
     })
   }
   const first = newAuthClient()
-  const login = await first.signIn.email({ email, password })
+  const login = await first.$fetch("/sign-in/email", { method: "POST", body: { password } })
   assert.ok(login.data?.user)
   const restored = newAuthClient()
   const session = await restored.getSession()
@@ -178,7 +178,7 @@ try {
     store.db.prepare("UPDATE articles SET seen = 0").run()
     await page.reload()
     await expect(page.locator("#list .item:not(.seen)")).toContainText("Isolated article")
-    await exerciseDevice({ server, origin, crt, email, password, page })
+    await exerciseDevice({ server, origin, crt, password, page })
   }
 } finally {
   hooks.deregister()

@@ -62,6 +62,8 @@
   "login.invalid_email_or_password": "メールアドレスまたはパスワードが正しくありません",
   "login.no_account": "アカウントをお持ちでないですか？ <strong>サインアップ</strong>",
   "login.password": "パスワード",
+  "login.reader_enter": "リーダーを開く",
+  "login.reader_wrong_password": "パスワードが違います。もう一度お試しください。",
   "login.passwords_do_not_match": "パスワードが一致しません",
   "login.privacy": "プライバシーポリシー",
   "login.redirecting": "リダイレクト中...",

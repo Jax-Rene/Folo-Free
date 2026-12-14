@@ -8,7 +8,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-APP = "dev.jaxrene.folo.selfhost.qa"
+APP = "dev.jaxrene.folo.selfhost.reader"
 SERIAL = os.environ.get("ANDROID_SERIAL", "emulator-5554")
 
 
@@ -228,6 +228,14 @@ def confirm(nodes):
                key=lambda n: bounds(n)[1], default=None)
 
 
+def password_form():
+    element("login-password-input")
+    nodes = screen()
+    fields = [n for n in nodes if n.get("class") == "android.widget.EditText" and n.get("package") == APP]
+    if len(fields) != 1 or fields[0].get("password") != "true" or select(nodes, "login-email-input") is not None:
+        raise RuntimeError("Expected only one masked password field")
+
+
 def main():
     if os.getenv("GITHUB_ACTIONS") != "true" or not re.fullmatch(r"emulator-\d+", SERIAL):
         raise RuntimeError("Requires a disposable CI emulator")
@@ -235,7 +243,6 @@ def main():
         raise RuntimeError("Expected an Android emulator")
     fixture = json.loads(sys.stdin.readline())
     if not (re.fullmatch(r"https://(?:127\.0\.0\.1|localhost):\d+", fixture["origin"])
-            and re.fullmatch(r"[\w.-]+@[\w.-]+", fixture["email"], re.ASCII)
             and re.fullmatch(r"[A-Za-z0-9-]{12,128}", fixture["password"])):
         raise RuntimeError("Invalid disposable fixture")
 
@@ -249,7 +256,7 @@ def main():
         raise
     fill("qa-origin", fixture["origin"])
     tap(element("qa-continue"))
-    fill("login-email-input", fixture["email"])
+    password_form()
     fill("login-password-input", fixture["password"])
     tap(element("login-submit"))
     wait("first timeline", article, timeout=75)
@@ -288,9 +295,9 @@ def main():
     tap(element("settings-sign-out", scroll=True))
     time.sleep(1)
     tap(wait("sign-out dialog", confirm))
-    element("login-email-input")
+    password_form()
     launch()
-    element("login-email-input")
+    password_form()
     print("PASS Android signed out after force-stop", flush=True)
     if render_failed:
         raise RuntimeError("Android article renderer check failed")

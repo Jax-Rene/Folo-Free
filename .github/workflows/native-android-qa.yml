@@ -66,8 +66,9 @@ jobs:
           node - "$RUNNER_TEMP/native-config.json" <<'NODE'
           const assert = require('node:assert/strict')
           const config = require(process.argv[2])
-          assert.equal(config.android.package, 'dev.jaxrene.folo.selfhost.qa')
-          assert.equal(config.version, require('./package.json').version)
+          assert.equal(config.android.package, 'dev.jaxrene.folo.selfhost.reader')
+          assert.equal(config.version, '0.6.5')
+          assert.equal(config.android.versionCode, 2)
           assert.equal(config.scheme, 'folo-selfhost-qa')
           assert.equal(config.android.googleServicesFile, undefined)
           assert.equal(config.android.allowBackup, false)

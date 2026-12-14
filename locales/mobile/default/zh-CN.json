@@ -64,6 +64,8 @@
   "login.password": "密码",
   "login.passwords_do_not_match": "两次输入的密码不一致",
   "login.privacy": "隐私政策",
+  "login.reader_enter": "进入阅读器",
+  "login.reader_wrong_password": "密码不正确，请重试。",
   "login.redirecting": "正在跳转...",
   "login.sign_up_successful": "注册成功",
   "login.social_sign_in_failed": "{{provider}} 登录失败，请重试",

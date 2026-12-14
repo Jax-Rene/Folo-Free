@@ -75,11 +75,14 @@ for (const nativeReader of [false, true]) {
     await store.subscribe({ url, title: "Fixture", category: "" })
 
     const headers = { "content-type": "application/json" }
-    const signin = (extra: Record<string, string>, secret = password) =>
+    const signin = (
+      extra: Record<string, string>,
+      credentials: { password: string; email?: string } = { password },
+    ) =>
       fetch(`${base}/better-auth/sign-in/email`, {
         method: "POST",
         headers: { ...headers, ...extra },
-        body: JSON.stringify({ email, password: secret }),
+        body: JSON.stringify(credentials),
       })
 
     // Represent a native network client without a browser Origin.
@@ -100,7 +103,12 @@ for (const nativeReader of [false, true]) {
     assert.equal(probe.status, nativeReader ? 401 : 403)
     assert.equal(probe.headers.get("x-folo-native"), nativeReader ? "android-reader-v1" : null)
     assert.equal(probe.headers.get("set-cookie"), null)
-    assert.equal((await signin(qa, randomUUID())).status, nativeReader ? 401 : 403)
+    assert.equal((await signin(qa, { password: randomUUID() })).status, nativeReader ? 401 : 403)
+    // Older clients send an email. Only the configured one may be used.
+    const mismatch = await signin(qa, { password, email: "other@example.org" })
+    assert.equal(mismatch.status, nativeReader ? 401 : 403)
+    assert.equal(mismatch.headers.get("set-cookie"), null)
+    assert.equal((await signin(qa, { password, email })).status, nativeReader ? 200 : 403)
     const response = await signin(qa)
     if (nativeReader) assert.match(response.headers.get("set-cookie") || "", /HttpOnly;.*Secure/)
     assert.equal(response.status, nativeReader ? 200 : 403)

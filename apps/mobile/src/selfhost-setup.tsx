@@ -2,40 +2,42 @@ import "./global.css"
 
 import { registerRootComponent, reloadAppAsync } from "expo"
 import { getLocales } from "expo-localization"
-import { useState } from "react"
-import { Alert, Button, Text, TextInput, View } from "react-native"
+import { useCallback, useEffect, useState } from "react"
+import { ActivityIndicator, Button, Text, TextInput, View } from "react-native"
 import { useCurrentColorsVariants } from "react-native-uikit-colors"
 
 import { configureQAOrigin } from "./lib/selfhost-config"
+import { parseQAOrigin } from "./lib/selfhost-origin"
 import { probeQAOrigin } from "./lib/selfhost-qa"
 
 const labels = {
   en: [
-    "Enter your isolated HTTPS server. Clear app data to change servers.",
+    "Enter the HTTPS address of your reader.",
     "Continue",
-    "Check the HTTPS address, certificate and native reader setting.",
+    "Couldn’t connect to the reader. Check your connection and try again.",
+    "Retry",
   ],
-  zh: [
-    "输入隔离测试服务的 HTTPS 地址。更换服务前需清除应用数据。",
-    "继续",
-    "连接失败，请检查 HTTPS 地址、证书和服务端原生阅读开关。",
-  ],
+  zh: ["输入阅读器的 HTTPS 地址。", "继续", "无法连接阅读器，请检查网络后重试。", "重试"],
   ja: [
-    "テスト用 HTTPS サーバーを入力してください。変更にはアプリデータの消去が必要です。",
+    "リーダーの HTTPS アドレスを入力してください。",
     "続ける",
-    "HTTPS アドレス、証明書、サーバーのリーダー設定を確認してください。",
+    "接続できません。ネットワークを確認して再度お試しください。",
+    "再試行",
   ],
 } as const
 const language = getLocales()[0]?.languageCode
-const [hint, submit, error] = labels[language === "zh" || language === "ja" ? language : "en"]
+const [hint, submit, error, retry] =
+  labels[language === "zh" || language === "ja" ? language : "en"]
+const preset = parseQAOrigin(process.env.EXPO_PUBLIC_READER_ORIGIN || "")
 
 function Setup() {
   const colors = useCurrentColorsVariants()
-  const [input, setInput] = useState("")
-  const [checking, setChecking] = useState(false)
-  const save = async () => {
-    if (checking) return
+  const [input, setInput] = useState(preset || "")
+  const [checking, setChecking] = useState(!!preset)
+  const [failed, setFailed] = useState(false)
+  const save = useCallback(async () => {
     setChecking(true)
+    setFailed(false)
     try {
       if ((await probeQAOrigin(input)) && configureQAOrigin(input)) {
         await reloadAppAsync("QA server configured")
@@ -45,25 +47,39 @@ function Setup() {
       // Never fall back to the upstream API.
     }
     setChecking(false)
-    Alert.alert(error)
-  }
+    setFailed(true)
+  }, [input])
+
+  useEffect(() => {
+    if (preset) void save()
+  }, [save])
+
   return (
     <View style={colors} className="flex-1 justify-center gap-5 bg-system-background px-6">
-      <Text className="text-center text-[28px] font-semibold text-label">Folo Self-host QA</Text>
-      <Text className="text-secondary-label">{hint}</Text>
-      <TextInput
-        testID="qa-origin"
-        className="rounded-xl bg-secondary-system-background p-4 text-label"
-        editable={!checking}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        placeholder="https://"
-        value={input}
-        onChangeText={setInput}
-        onSubmitEditing={save}
-      />
-      <Button disabled={checking} testID="qa-continue" title={submit} onPress={save} />
+      <Text className="text-center text-[28px] font-semibold text-label">Folo Free</Text>
+      {!preset && (
+        <>
+          <Text className="text-secondary-label">{hint}</Text>
+          <TextInput
+            testID="qa-origin"
+            className="rounded-xl bg-secondary-system-background p-4 text-label"
+            editable={!checking}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholder="https://"
+            value={input}
+            onChangeText={setInput}
+            onSubmitEditing={save}
+          />
+        </>
+      )}
+      {failed && <Text className="text-center text-red">{error}</Text>}
+      {checking ? (
+        <ActivityIndicator />
+      ) : (
+        <Button testID="qa-continue" title={failed ? retry : submit} onPress={save} />
+      )}
     </View>
   )
 }

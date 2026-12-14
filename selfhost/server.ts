@@ -229,7 +229,7 @@ export function createApp(store: Store, config: Config) {
           Buffer.from(hash(String(input.password))),
           Buffer.from(hash(config.password)),
         ) ||
-        ((native || input.email !== undefined) && input.email !== email)
+        (input.email !== undefined && input.email !== email)
       )
         throw new Problem(401, "Invalid credentials")
       attempts.delete(ip)

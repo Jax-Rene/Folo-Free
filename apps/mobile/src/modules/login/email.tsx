@@ -19,7 +19,6 @@ import { getCookie, signIn, signUp } from "@/src/lib/auth"
 import { getAuthErrorMessage } from "@/src/lib/error-parser"
 import { useNavigation } from "@/src/lib/navigation/hooks"
 import { Navigation } from "@/src/lib/navigation/Navigation"
-import { selfhostQAOrigin } from "@/src/lib/selfhost-qa"
 import { toast } from "@/src/lib/toast"
 import { getTokenHeaders } from "@/src/lib/token"
 import { ForgetPasswordScreen } from "@/src/screens/(modal)/ForgetPasswordScreen"
@@ -150,14 +149,12 @@ export function EmailLogin() {
         </View>
       </View>
 
-      {!selfhostQAOrigin && (
-        <Pressable
-          className="mx-auto my-5"
-          onPress={() => navigation.presentControllerView(ForgetPasswordScreen)}
-        >
-          <Text className="text-sm text-secondary-label">{t("login.forget_password.note")}</Text>
-        </Pressable>
-      )}
+      <Pressable
+        className="mx-auto my-5"
+        onPress={() => navigation.presentControllerView(ForgetPasswordScreen)}
+      >
+        <Text className="text-sm text-secondary-label">{t("login.forget_password.note")}</Text>
+      </Pressable>
       <SubmitButton
         isLoading={submitMutation.isPending}
         testID="login-submit"

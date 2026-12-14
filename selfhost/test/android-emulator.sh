@@ -59,7 +59,7 @@ rm -rf "$keys"
 adb install "$1/app-release.apk"
 adb shell am start -W -n dev.jaxrene.folofree/.ReaderActivity | grep -F "Status: ok"
 adb shell pm path dev.jaxrene.folofree
-adb shell pm path dev.jaxrene.folo.selfhost.qa
+adb shell pm path dev.jaxrene.folo.selfhost.reader
 adb shell am force-stop dev.jaxrene.folofree
 echo 'PASS coexistence and standalone app launch'
 export CHROMIUM_PATH

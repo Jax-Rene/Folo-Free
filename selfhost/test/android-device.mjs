@@ -5,7 +5,7 @@ import { once } from "node:events"
 import { expect } from "@playwright/test"
 import { join } from "pathe"
 
-export async function exerciseDevice({ server, origin, crt, email, password, page }) {
+export async function exerciseDevice({ server, origin, crt, password, page }) {
   assert.equal(process.env.GITHUB_ACTIONS, "true")
   assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted")
   assert.equal(process.env.ANDROID_SERIAL, "emulator-5554")
@@ -58,7 +58,7 @@ export async function exerciseDevice({ server, origin, crt, email, password, pag
   const ui = spawn("python3", [join(import.meta.dirname, "android-ui.py")], {
     stdio: ["pipe", "inherit", "inherit"],
   })
-  ui.stdin.end(`${JSON.stringify({ origin, email, password })}\n`)
+  ui.stdin.end(`${JSON.stringify({ origin, password })}\n`)
   const [exit] = await once(ui, "close")
   if (marked) {
     await page.reload()

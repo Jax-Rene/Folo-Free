@@ -12,6 +12,7 @@ import { useIsTabletLayout, useReadableContainerStyle, useScaleHeight } from "@/
 import { selfhostQAOrigin } from "@/src/lib/selfhost-qa"
 
 import { EmailLogin, EmailSignUp } from "./email"
+import { ReaderLogin } from "./ReaderLogin"
 import { hasSignedInBefore } from "./returning-user"
 import { SocialLogin } from "./social"
 
@@ -29,13 +30,7 @@ export function Login() {
   const [isRegister, setIsRegister] = useState(() => !hasSignedInBefore())
   const [isEmail, setIsEmail] = useState(false)
   if (selfhostQAOrigin) {
-    return (
-      <View className="flex-1 justify-center gap-5 px-6" style={contentWidthStyle}>
-        <Text className="text-center text-3xl font-semibold">Folo Self-host QA</Text>
-        <Text className="text-center text-secondary-label">{selfhostQAOrigin}</Text>
-        <EmailLogin />
-      </View>
-    )
+    return <ReaderLogin origin={selfhostQAOrigin} />
   }
   return (
     <View
