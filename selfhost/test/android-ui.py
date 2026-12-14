@@ -82,9 +82,21 @@ def reader_diagnostics(pid):
     # application log messages or UI text. The process may already have exited.
     history = adb("dumpsys", "activity", "exit-info", APP)
     print("Exit categories", re.findall(r"reason=\d+ \([A-Z_ ]+\)", history)[:8], flush=True)
-    if not pid.isdigit():
-        return
-    logs = adb("logcat", "-b", "all", "-d", "--pid", pid, "-v", "brief")
+    for record in history.split("ApplicationExitInfo #")[1:10]:
+        if ("process=" + APP + " ") not in record.replace("\n", " "):
+            continue
+        print("App exit", re.findall(r"(?:pid|reason|status|subreason|pss|rss)=\d+(?: \([A-Z_ ]+\))?", record), flush=True)
+    events = adb("logcat", "-b", "events", "-d", "-v", "brief")
+    print("Lifecycle", re.findall(
+        r"\b(am_[a-z_]+).*?" + re.escape(APP) + r"\b", events)[-26:], flush=True)
+    reasons = ("dependency", "lmkd", "background restricted", "low memory", "renderer",
+               "stop ", "force-stop", "webview", "updated", "crash", "empty", "binder")
+    for line in events.splitlines():
+        if APP in line and ("am_kill" in line or "am_crash" in line):
+            print("Activity event", [k for k in reasons if k in line.lower()], flush=True)
+    logs = adb("logcat", "-b", "all", "-d", "-v", "brief")
+    if pid.isdigit():
+        logs = "\n".join(line for line in logs.splitlines() if "(" + pid + ")" in line.replace(" ", ""))
     crash = adb("logcat", "-b", "crash", "-d", "-v", "brief")
     markers = ("SIGABRT", "SIGSEGV", "SIGILL", "SIGTRAP", "SIGBUS", "SIGKILL",
                "FATAL", "Abort message", "chromium", "libwebview", "WebView",
@@ -147,6 +159,10 @@ def wait(step, match, timeout=45, scroll=False):
     known = sorted(x for x in ids if re.fullmatch(r"(?:qa|login|settings|tab|timeline)-[a-zA-Z-]+", x))
     classes = sorted({n.get("class", "") for n in nodes if n.get("package") == APP})
     print("Last screen", known, classes, flush=True)
+    for node in nodes:
+        if (label(node) in ("sign out", "cancel", "confirm sign out")
+                or node.get("resource-id", "").endswith("settings-sign-out")):
+            print("Dialog controls", bounds(node), node.get("clickable"), flush=True)
     diagnostics()
     raise RuntimeError("Timeout at " + step)
 
@@ -167,7 +183,12 @@ def fill(resource, value):
 
 def launch():
     adb("am", "force-stop", APP)
+    # Let the old renderer and system services detach before the cold start.
+    time.sleep(3)
+    if adb("pidof", "-s", APP, "||", "true"):
+        raise RuntimeError("QA process did not stop")
     adb("am", "start", "-W", "-n", APP + "/.MainActivity", timeout=60)
+    time.sleep(3)
 
 
 def article(nodes):
@@ -190,7 +211,7 @@ def paragraph(nodes):
 
 
 def confirm(nodes):
-    if not any("confirm sign out" in label(n) for n in nodes):
+    if not any("confirm sign out" in label(n) or "sure you want to sign out" in label(n) for n in nodes):
         return None
     # The confirmation overlay is above the identically labeled settings row.
     return min((n for n in nodes if label(n) == "sign out"),
@@ -225,15 +246,18 @@ def main():
     print("PASS Android login and timeline", flush=True)
 
     launch()
-    item = wait("restored timeline", article, timeout=75)
+    wait("restored timeline", article, timeout=75)
     print("PASS Android session restored", flush=True)
-    pid = adb("pidof", APP, "||", "true")
-    adb("logcat", "-c")
-    tap(item)
+    time.sleep(3)
+    pid = adb("pidof", "-s", APP, "||", "true")
+    print("Reader process before tap", pid.isdigit(), flush=True)
     # EntryDetailScreen invokes useAutoMarkAsRead. Check sign-out independently
     # even if this stage fails, and propagate the failure to CI afterwards.
     render_failed = False
     try:
+        if not pid.isdigit():
+            raise RuntimeError("No restored reader process")
+        tap(wait("stable timeline", article))
         wait("article renderer", paragraph)
         print("PASS Android article rendered", flush=True)
         adb("input", "keyevent", "BACK")
@@ -243,7 +267,13 @@ def main():
         launch()
     tap(element("tab-SettingsTabScreen"))
     element("settings-general-link")
-    tap(element("settings-sign-out", scroll=True))
+    # A partly visible row can still be behind the floating tab bar.
+    row = element("settings-sign-out", scroll=True)
+    x, y = (max(bounds(n)[i] for n in screen() if n.get("package") == APP) for i in (2, 3))
+    if bounds(row)[3] > y * 0.78:
+        adb("input", "swipe", str(x // 2), str(y * 2 // 3), str(x // 2), str(y // 3), "500")
+        time.sleep(1)
+    tap(element("settings-sign-out"))
     tap(wait("sign-out dialog", confirm))
     element("login-email-input")
     launch()
