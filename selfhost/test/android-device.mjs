@@ -60,7 +60,11 @@ export async function exerciseDevice({ server, origin, crt, email, password, pag
   })
   ui.stdin.end(`${JSON.stringify({ origin, email, password })}\n`)
   const [exit] = await once(ui, "close")
-  assert.equal(exit, 0)
+  if (marked) {
+    await page.reload()
+    await expect(page.locator("#list .item.seen")).toContainText("Isolated article")
+    console.log("PASS Android mark-as-read visible in browser")
+  }
   assert.ok(session && loaded && marked && signedOut, "Missing Android reader requests")
   const response = await fetch(`${origin}/better-auth/get-session`, {
     headers: {
@@ -70,9 +74,6 @@ export async function exerciseDevice({ server, origin, crt, email, password, pag
     },
   })
   assert.equal(response.status, 401)
-  await page.reload()
-  await expect(page.locator("#list .item.seen")).toContainText("Isolated article")
-  console.log(
-    "PASS Android read synced to browser, Android session revoked, browser still signed in",
-  )
+  console.log("PASS Android session revoked, browser still signed in")
+  assert.equal(exit, 0)
 }

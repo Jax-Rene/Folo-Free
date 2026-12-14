@@ -77,6 +77,31 @@ def boot_diagnostics():
     print("Threads", re.findall(r"(?:mqt_\w+|create_react\w*|js_thread\w*|ReactNative\w*)\s+\w+", threads)[:12], flush=True)
 
 
+def reader_diagnostics(pid):
+    # Collect only crash categories, method names and bytecode offsets, never
+    # application log messages or UI text. The process may already have exited.
+    history = adb("dumpsys", "activity", "exit-info", APP)
+    print("Exit categories", re.findall(r"reason=\d+ \([A-Z_ ]+\)", history)[:8], flush=True)
+    if not pid.isdigit():
+        return
+    logs = adb("logcat", "-b", "all", "-d", "--pid", pid, "-v", "brief")
+    crash = adb("logcat", "-b", "crash", "-d", "-v", "brief")
+    markers = ("SIGABRT", "SIGSEGV", "SIGILL", "SIGTRAP", "SIGBUS", "SIGKILL",
+               "FATAL", "Abort message", "chromium", "libwebview", "WebView",
+               "onRenderProcessGone", "renderer process", "aw_browser_terminator",
+               "OutOfMemoryError", "lowmemorykiller", "EGL_BAD", "GPU process",
+               "Invalid URL", "Network request failed", "is not a function",
+               "Cannot read property", "mounting", "libhermes", "libreactnative",
+               "Reanimated", "Fabric", "JNI DETECTED", "libc++", "libhwui")
+    print("Crash markers", [m for m in markers if m in logs or m in crash], flush=True)
+    methods = re.findall(r"\bat ((?:android|java|com|org|expo)\.[a-zA-Z0-9_.$]+)\(", crash)
+    print("Crash frames", methods[:12], flush=True)
+    print("Native frames", re.findall(r"#\d+ pc [a-f0-9]+\s+\S*?/(lib[\w.]+\.so)", crash)[:16], flush=True)
+    print("JS offsets", re.findall(r"(?:bundle:|@|address at )\d+:\d+", logs + crash)[:12], flush=True)
+    print("Crash types", sorted(set(re.findall(
+        r"\b[\w.]+(?:Error|Exception)\b", logs + crash)))[:20], flush=True)
+
+
 def diagnostics():
     # No raw logs, window text, input values, screenshots or URLs leave the runner.
     logs = adb("logcat", "-d", "-v", "brief", "ReactNativeJS:V", "AndroidRuntime:E", "ReactNative:E", "'*:S'")
@@ -202,11 +227,20 @@ def main():
     launch()
     item = wait("restored timeline", article, timeout=75)
     print("PASS Android session restored", flush=True)
+    pid = adb("pidof", APP, "||", "true")
+    adb("logcat", "-c")
     tap(item)
-    # EntryDetailScreen invokes useAutoMarkAsRead. The web test checks persistence.
-    wait("article renderer", paragraph)
-    print("PASS Android article rendered", flush=True)
-    adb("input", "keyevent", "BACK")
+    # EntryDetailScreen invokes useAutoMarkAsRead. Check sign-out independently
+    # even if this stage fails, and propagate the failure to CI afterwards.
+    render_failed = False
+    try:
+        wait("article renderer", paragraph)
+        print("PASS Android article rendered", flush=True)
+        adb("input", "keyevent", "BACK")
+    except RuntimeError:
+        render_failed = True
+        reader_diagnostics(pid)
+        launch()
     tap(element("tab-SettingsTabScreen"))
     element("settings-general-link")
     tap(element("settings-sign-out", scroll=True))
@@ -215,6 +249,8 @@ def main():
     launch()
     element("login-email-input")
     print("PASS Android signed out after force-stop", flush=True)
+    if render_failed:
+        raise RuntimeError("Android article renderer check failed")
 
 
 if __name__ == "__main__":
