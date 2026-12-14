@@ -1,0 +1,95 @@
+name: Native desktop QA
+on:
+  pull_request:
+    branches: [qa/android-native, feat/self-host, main]
+    paths:
+      - apps/native-desktop/**
+      - selfhost/**
+      - .github/workflows/native-desktop-qa.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --prefix selfhost --ignore-scripts
+      - run: npm --prefix selfhost run typecheck
+      - run: npm --prefix selfhost test
+
+  desktop:
+    needs: baseline
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --prefix selfhost --ignore-scripts
+      - name: macOS reader regression and universal build
+        if: runner.os == 'macOS'
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,Fixture}.swift -o "$RUNNER_TEMP/fixture"
+          node selfhost/test/native-desktop.mjs "$RUNNER_TEMP/fixture"
+          bash apps/native-desktop/macos/build.sh "$PWD/out"
+          ditto -x -k out/FoloQA-macos.zip "$RUNNER_TEMP/smoke"
+          app="$RUNNER_TEMP/smoke/Folo Free QA.app"
+          codesign --verify --strict "$app"
+          "$app/Contents/MacOS/FoloQA" &
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          kill "$pid"
+      - uses: actions/setup-dotnet@v5
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: 10.0.x
+      - name: Windows reader regression
+        if: runner.os == 'Windows'
+        run: |
+          dotnet build apps/native-desktop/windows -c Debug -warnaserror
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node selfhost/test/native-desktop.mjs apps/native-desktop/windows/bin/Debug/net10.0-windows/FoloQA.exe
+      - name: Build standalone Windows application
+        if: runner.os == 'Windows'
+        run: |
+          dotnet publish apps/native-desktop/windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory out
+          Compress-Archive package/FoloQA.exe out/FoloQA-windows-x64.zip
+          $hash = (Get-FileHash out/FoloQA-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  FoloQA-windows-x64.zip" | Set-Content out/FoloQA-windows-x64.zip.sha256 -Encoding ascii
+          Expand-Archive out/FoloQA-windows-x64.zip smoke
+          $app = Start-Process ./smoke/FoloQA.exe -PassThru
+          try {
+            if (!$app.WaitForInputIdle(30000)) { throw "WPF failed to become ready" }
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding) { throw "WPF startup failed" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FoloQA-${{ runner.os }}
+          path: |
+            out/*.zip
+            out/*.sha256
+          if-no-files-found: error
+          retention-days: 7
