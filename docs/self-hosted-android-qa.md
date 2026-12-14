@@ -33,11 +33,11 @@ npm --prefix selfhost test
 bash apps/mobile/scripts/build-selfhost-qa.sh
 ```
 
-构建脚本只生成 arm64-v8a 包，每次创建独立临时签名。不能覆盖另一签名的 QA 版。
+构建脚本生成同时支持 arm64-v8a 和 x86_64 的 APK，每次创建独立临时签名。不能覆盖另一签名的 QA 版。
 在 `apps/mobile/android/app/build/outputs/apk/release/` 执行
 `shasum -a 256 -c app-release.apk.sha256` 后安装。Actions 仅保留 QA 包及校验文件 7 天。
 
-首次启动手动输入隔离 HTTPS 源，核对登录页显示的地址后再输入测试账号。
+首次启动手动输入隔离 HTTPS 源。应用先发起不带凭据的请求，验证服务已开启原生接口。核对登录页显示的地址后再输入测试账号。
 服务地址保存在设备端，切换服务需要清除 QA 应用数据，避免把旧会话发送给新服务。
 构建时不传入账号、服务地址或私钥。测试证书必须由设备信任，应用不跳过 TLS 校验。
 
@@ -50,4 +50,6 @@ bash apps/mobile/scripts/build-selfhost-qa.sh
 5. 核对请求目的地，排查官方登录、遥测、推送和 OTA 流量。
 
 自动回归使用内存数据库和临时 TLS 证书。浏览器检查使用原版 SDK 与独立网页会话。
-这些检查不覆盖 Android 安装、系统密钥存储、重启或原生界面交互。
+独立的 device 任务下载同一份 APK，在一次性 Android 11 模拟器里安装旧客户端和 QA 版，
+只向该模拟器添加本次回环 HTTPS 服务的公有证书。它检查强停后的登录状态、正文显示、
+网页已读状态和会话退出。测试结果以该任务实际通过的步骤为准，仍需另做真机验收。

@@ -20,7 +20,10 @@ import { Store } from "../store.ts"
 
 // Only the OS bindings are simulated. The Expo plugin handles Set-Cookie and storage.
 const bindings = new Map([
-  ["react-native", 'export const Platform = { OS: "android" }, AppState = { addEventListener: () => ({ remove() {} }) }'],
+  [
+    "react-native",
+    'export const Platform = { OS: "android" }, AppState = { addEventListener: () => ({ remove() {} }) }',
+  ],
   ["expo-constants", "export default {}"],
   ["expo-linking", 'export const createURL = (path, { scheme }) => scheme + "://" + path'],
   ["expo-network", "export const addNetworkStateListener = () => ({ remove() {} })"],
@@ -29,7 +32,7 @@ const hooks = registerHooks({
   resolve(specifier, context, next) {
     const stub = bindings.get(specifier)
     return stub
-      ? { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(stub) }
+      ? { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(stub)}` }
       : next(specifier, context)
   },
 })
@@ -41,7 +44,7 @@ const dir = mkdtempSync(join(tmpdir(), "reader-https-"))
 const password = randomUUID()
 const email = `${randomUUID()}@example.org`
 const rss =
-  "<rss version='2.0'><channel><title>Fixture</title><link>https://example.org</link><item><guid>fixture-one</guid><title>Isolated article</title><description>Isolated reader body.</description><link>https://example.org/article</link></item></channel></rss>"
+  "<rss version='2.0'><channel><title>Fixture</title><link>https://example.org</link><item><guid>fixture-one</guid><title>Isolated article</title><description>Rendered fixture paragraph</description><link>https://example.org/article</link></item></channel></rss>"
 const store = new Store(":memory:", async (url) => ({
   url,
   type: "text/xml",
@@ -87,6 +90,8 @@ try {
     title: "Fixture reader",
     category: "",
   })
+  // Keep the renderer assertion distinct from any list preview.
+  store.db.prepare("UPDATE articles SET description = ?").run("Preview only")
   const headers = {
     "x-folo-native": "android-reader-v1",
     "expo-origin": "folo-selfhost-qa://",
@@ -141,7 +146,7 @@ try {
   assert.equal((await api.subscriptions.get()).data.length, 1)
   const list = await api.entries.list({ read: false })
   const id = list.data[0].entries.id
-  assert.match((await api.entries.get({ id })).data.entries.content, /Isolated reader body/)
+  assert.match((await api.entries.get({ id })).data.entries.content, /Rendered fixture paragraph/)
   console.log("PASS SDK session, subscriptions, list and article")
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
@@ -161,11 +166,20 @@ try {
   const end = await restored.signOut()
   assert.ok(!end.error)
   assert.ok(!(await newAuthClient().getCookie()).includes("folo-selfhost.session_token="))
-  const stale = await fetch(`${origin}/better-auth/get-session`, { headers: { ...headers, cookie } })
+  const stale = await fetch(`${origin}/better-auth/get-session`, {
+    headers: { ...headers, cookie },
+  })
   assert.equal(stale.status, 401)
   await page.reload()
   await expect(page.locator("#list .item.seen")).toContainText("Isolated article")
   console.log("PASS browser read state survived native logout")
+  if (process.argv.includes("--device")) {
+    const { exerciseDevice } = await import("./android-device.mjs")
+    store.db.prepare("UPDATE articles SET seen = 0").run()
+    await page.reload()
+    await expect(page.locator("#list .item:not(.seen)")).toContainText("Isolated article")
+    await exerciseDevice({ server, origin, crt, email, password, page })
+  }
 } finally {
   hooks.deregister()
   await browser?.close()

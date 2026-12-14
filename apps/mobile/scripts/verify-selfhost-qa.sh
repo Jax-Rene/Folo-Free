@@ -19,7 +19,8 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     for path in assets:
         assert apk.getinfo(root + path).file_size > 0
     assert apk.getinfo("assets/index.android.bundle").file_size > 0
-    assert any(path.startswith("lib/arm64-v8a/") for path in apk.namelist())
+    for abi in ("arm64-v8a", "x86_64"):
+        assert apk.getinfo(f"lib/{abi}/libreactnative.so").file_size > 0
     for entry in apk.namelist():
         if entry.endswith((".keystore", ".jks", ".p12", ".key", "google-services.json", ".env")):
             raise SystemExit("Unexpected private configuration file")

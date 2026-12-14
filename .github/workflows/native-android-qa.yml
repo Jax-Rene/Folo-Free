@@ -5,6 +5,10 @@ on:
     paths:
       - apps/mobile/**
       - packages/**
+      - locales/**
+      - patches/**
+      - package.json
+      - pnpm-workspace.yaml
       - selfhost/**
       - compose.yaml
       - pnpm-lock.yaml
@@ -68,20 +72,69 @@ jobs:
           assert.equal(config.updates.enabled, false)
           console.log('QA identity', config.android.package, config.version)
           NODE
+      # Reuse only a verified APK for same-day test-only edits in this PR.
+      - name: Fingerprint checked-in build inputs
+        id: inputs
+        run: |
+          digest=$(git ls-files --stage -z -- . ':(exclude)selfhost/test/**' | sha256sum | cut -d' ' -f1)
+          echo "key=qa-${{ github.event.pull_request.number }}-$(date -u +%F)-$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: apk
+        if: github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.apk.outputs.cache-hit != 'true'
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
-      - name: Build and verify isolated arm64 APK
+      - name: Build and verify isolated Android APK
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" "ndk;27.1.12297006" "ndk;27.0.12077973"
-          bash apps/mobile/scripts/build-selfhost-qa.sh
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ "${{ steps.apk.outputs.cache-hit }}" == true ]]; then
+            "$manager" "build-tools;36.0.0"
+            (cd apps/mobile/android/app/build/outputs/apk/release && shasum -a 256 -c app-release.apk.sha256)
+            (cd apps/mobile && bash scripts/verify-selfhost-qa.sh android/app/build/outputs/apk/release/app-release.apk)
+          else
+            "$manager" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" "ndk;27.1.12297006" "ndk;27.0.12077973"
+            bash apps/mobile/scripts/build-selfhost-qa.sh
+          fi
           cd apps/mobile/android/app/build/outputs/apk/release
           shasum -a 256 -c app-release.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: native-android-qa-arm64-${{ github.sha }}
+          name: native-android-qa-${{ github.sha }}
           path: |
             apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
           if-no-files-found: error
           retention-days: 7
+
+  device:
+    name: Android emulator and browser sync
+    needs: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-android-qa-${{ github.sha }}
+          path: ${{ runner.temp }}/reader-package
+      - name: Install test dependencies and run the same APK on a fresh emulator
+        run: |
+          npm install --global pnpm@12.5.1 --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          npm ci --prefix selfhost --ignore-scripts
+          bash selfhost/test/android-emulator.sh "$RUNNER_TEMP/reader-package"

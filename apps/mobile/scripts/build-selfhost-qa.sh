@@ -11,7 +11,7 @@ export PROFILE=selfhost-android-qa
 export NODE_ENV=production
 pnpm --dir web-app build --outDir "$(pwd)/../../out/rn-web/html-renderer"
 pnpm exec expo prebuild --platform android --no-install
-(cd android && ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=arm64-v8a)
+(cd android && ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --max-workers=3)
 # Replace the Expo template signature with a disposable QA certificate.
 apk=android/app/build/outputs/apk/release/app-release.apk
 keys=$(mktemp -d)
