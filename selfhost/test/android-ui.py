@@ -208,12 +208,12 @@ def article(nodes):
     return None
 
 
-def paragraph(nodes):
+def article_text(nodes, text):
     # The fixture uses a different list excerpt. Check positive on-screen bounds.
     if select(nodes, "timeline-entry-first") is not None:
         return None
     for node in nodes:
-        if "rendered fixture paragraph" in label(node):
+        if text in label(node):
             x1, y1, x2, y2 = bounds(node)
             if x2 > x1 and y2 > y1:
                 return node
@@ -276,7 +276,9 @@ def main():
         restored = wait("stable timeline", article)
         print("PASS Android session restored", flush=True)
         tap(restored)
-        wait("article renderer", paragraph)
+        wait("AI summary", lambda nodes: article_text(nodes, "isolated fixture summary"))
+        print("PASS Android AI summary rendered", flush=True)
+        wait("article renderer", lambda nodes: article_text(nodes, "rendered fixture paragraph"))
         print("PASS Android article rendered", flush=True)
         adb("input", "keyevent", "BACK")
     except RuntimeError:

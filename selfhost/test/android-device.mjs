@@ -35,6 +35,7 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
     "GET /entries",
     "POST /entries",
     "POST /entries/stream",
+    "GET /ai/summary",
     "POST /reads",
   ])
   const observed = new Set()
@@ -66,6 +67,7 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
     console.log("PASS Android mark-as-read visible in browser")
   }
   assert.ok(session && loaded && marked && signedOut, "Missing Android reader requests")
+  assert.ok(observed.has("GET /ai/summary 200"), "Missing successful Android summary request")
   const response = await fetch(`${origin}/better-auth/get-session`, {
     headers: {
       "x-folo-native": "android-reader-v1",

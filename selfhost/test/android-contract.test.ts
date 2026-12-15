@@ -144,6 +144,23 @@ for (const nativeReader of [false, true]) {
     const detail = await request(writer, `/entries?id=${encodeURIComponent(id)}`)
     assert.equal(detail.status, 200)
     assert.match((await detail.json()).data.entries.content, /Fixture article body/)
+    const summary = `/ai/summary?id=${id}&language=zh-CN&target=content`
+    assert.equal((await request(reader, summary)).status, 404)
+    assert.equal(
+      (await fetch(base + summary, { headers: { ...qa, cookie: reader } })).status,
+      nativeReader ? 401 : 403,
+    )
+    if (nativeReader) {
+      assert.equal((await request(writer, "/ai/summary")).status, 400)
+      assert.equal((await request(writer, `/ai/summary?id=${id}&language=constructor`)).status, 400)
+      assert.equal((await request(writer, `/ai/summary?id=${id}&target=other`)).status, 400)
+      assert.equal((await request(writer, "/ai/summary?id=123")).status, 404)
+      assert.equal((await request(writer, summary)).status, 503)
+      assert.equal(
+        (await request(writer, "/local/ai", "POST", { id, action: "summary" })).status,
+        404,
+      )
+    }
     const mark = await request(writer, "/reads", "POST", { entryIds: [id] })
     assert.equal(mark.status, 200)
     assert.deepEqual(await unread(), [])

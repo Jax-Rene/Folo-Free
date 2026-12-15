@@ -107,6 +107,7 @@ export function createApp(store: Store, config: Config) {
     "POST /entries",
     "POST /entries/stream",
     "GET /entries/check-new",
+    "GET /ai/summary",
     "GET /reads",
     "GET /reads/total-count",
     "POST /reads",
@@ -317,6 +318,17 @@ export function createApp(store: Store, config: Config) {
     if (!b || typeof b !== "object" || Array.isArray(b))
       throw new Problem(400, "Expected JSON object")
     const id = str(b.entryId ?? b.id ?? params.id ?? params.entryId)
+    if (native && route === "GET /ai/summary") {
+      const language = params.language === "fr-FR" ? "fr" : (params.language ?? "zh-CN")
+      if (
+        !/^[1-9]\d*$/.test(id) ||
+        !Object.hasOwn(languages, language) ||
+        !["content", "readabilityContent"].includes(params.target ?? "content")
+      )
+        throw new Problem(400, "Invalid summary request")
+      // Both SDK targets use the stored article. Share the web reader's summary cache.
+      return data((await ai(id, "summary", language)).text)
+    }
     if (path.startsWith("/entries/read-histories/"))
       return data({ users: {}, total: 0, entryReadHistories: null })
     if (method === "PATCH" && /^\/settings\/(?:general|appearance|integration|ai)$/.test(path)) {

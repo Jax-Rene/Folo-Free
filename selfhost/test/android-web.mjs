@@ -83,7 +83,22 @@ try {
   server = createServer({ cert, key: readFileSync(key) })
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   const origin = `https://127.0.0.1:${server.address().port}`
-  const app = createApp(store, { password, email, origin, nativeReader: true })
+  const summaryText = "- Isolated fixture summary"
+  let summaryCalls = 0
+  const app = createApp(store, {
+    password,
+    email,
+    origin,
+    nativeReader: true,
+    key: randomUUID(),
+    send: async (_url, init) => {
+      const { messages } = JSON.parse(init.body)
+      assert.match(messages[0].content, /Summarize the article/)
+      assert.match(messages[1].content, /Rendered fixture paragraph/)
+      summaryCalls++
+      return Response.json({ choices: [{ message: { content: summaryText } }] })
+    },
+  })
   server.on("request", (req, res) => app.emit("request", req, res))
   await store.subscribe({
     url: "https://example.org/fixture.xml",
@@ -148,6 +163,14 @@ try {
   const id = list.data[0].entries.id
   assert.match((await api.entries.get({ id })).data.entries.content, /Rendered fixture paragraph/)
   console.log("PASS SDK session, subscriptions, list and article")
+  const summary = (language, target = "content") => api.ai.summary({ id, language, target })
+  assert.equal((await summary("zh-CN")).data, summaryText)
+  assert.equal((await api.ai.summary({ id })).data, summaryText)
+  assert.equal((await summary("zh-CN", "readabilityContent")).data, summaryText)
+  assert.equal(summaryCalls, 1)
+  assert.equal((await summary("fr-FR")).data, summaryText)
+  assert.equal((await summary("fr")).data, summaryText)
+  assert.equal(summaryCalls, 2)
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     args: [`--ignore-certificate-errors-spki-list=${pin}`],
@@ -160,6 +183,13 @@ try {
   await page.locator("#password").fill(password)
   await page.getByRole("button", { name: "进入阅读器" }).click()
   await expect(page.locator("#list .item:not(.seen)")).toContainText("Isolated article")
+  const webSummary = await page.request.post(`${origin}/local/ai`, {
+    headers: { origin },
+    data: { id, action: "summary", language: "zh-CN" },
+  })
+  assert.deepEqual(await webSummary.json(), { text: summaryText, cached: true })
+  assert.equal(summaryCalls, 2)
+  console.log("PASS native SDK summary, language isolation and web cache reuse")
   await api.reads.markAsRead({ entryIds: [id] })
   await page.reload()
   await expect(page.locator("#list .item.seen")).toContainText("Isolated article")
