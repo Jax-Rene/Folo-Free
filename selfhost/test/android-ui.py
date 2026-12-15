@@ -220,8 +220,26 @@ def article_text(nodes, text):
     return None
 
 
+def language_menu(action):
+    def trigger(nodes):
+        by_id = select(nodes, "reader-" + action + "-language")
+        if by_id is not None:
+            return by_id
+        button = select(nodes, "reader-" + action)
+        if button is None:
+            return None
+        # The native Android menu can replace the trigger's test ID with
+        # its selected language. Locate the adjacent control in the same row.
+        _, top, right, bottom = bounds(button)
+        return min((n for n in nodes if label(n) == "english"
+                    and bounds(n)[0] >= right and top <= bounds(n)[1] < bottom),
+                   key=lambda n: bounds(n)[0], default=None)
+
+    return wait(action + " language", trigger)
+
+
 def bilingual_reading():
-    tap(element("reader-translation-language"))
+    tap(language_menu("translation"))
     tap(wait("Chinese option", lambda nodes: article_text(nodes, "简体中文")))
     wait("saved language", lambda nodes: article_text(nodes, "简体中文")
          if select(nodes, "reader-translation") is not None else None)
@@ -236,6 +254,13 @@ def bilingual_reading():
          and article_text(nodes, "translated heading") is None else None)
     wait("independent summary", lambda nodes: article_text(nodes, "isolated fixture summary"))
     print("PASS Android original restored with summary intact", flush=True)
+    tap(element("reader-translation"))
+    wait("cached translation", lambda nodes: article_text(nodes, "translated body zh-cn"))
+    tap(language_menu("summary"))
+    tap(wait("Japanese option", lambda nodes: article_text(nodes, "日本語")))
+    wait("independent languages", lambda nodes: article_text(nodes, "isolated fixture summary ja")
+         if article_text(nodes, "translated body zh-cn") is not None else None)
+    print("PASS Android changed summary language while keeping the translation", flush=True)
 
 
 def confirm(nodes):

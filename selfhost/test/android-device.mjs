@@ -79,7 +79,7 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
     assert.ok(observed.has(`${route} 200`), `Missing successful Android request: ${route}`)
   }
   const settings = await page.request.get(`${origin}/local/ai-languages`)
-  assert.deepEqual((await settings.json()).preferences, { summary: "", translation: "zh-CN" })
+  assert.deepEqual((await settings.json()).preferences, { summary: "ja", translation: "zh-CN" })
   console.log("PASS Android translation preference visible in browser")
   const response = await fetch(`${origin}/better-auth/get-session`, {
     headers: {

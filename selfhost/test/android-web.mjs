@@ -111,7 +111,10 @@ try {
       assert.match(messages[0].content, /Summarize the article/)
       assert.match(messages[1].content, /Rendered fixture paragraph/)
       summaryCalls++
-      return Response.json({ choices: [{ message: { content: summaryText } }] })
+      const content = messages[0].content.includes("points in ja.")
+        ? `${summaryText} ja`
+        : summaryText
+      return Response.json({ choices: [{ message: { content } }] })
     },
   })
   server.on("request", (req, res) => app.emit("request", req, res))
