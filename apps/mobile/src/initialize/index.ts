@@ -8,6 +8,7 @@ import { nativeApplicationVersion } from "expo-application"
 
 import { migrateLegacyApiSession } from "../lib/auth-cookie-migration"
 import { applyStoredAppColorScheme } from "../lib/color-scheme"
+import { selfhostQAOrigin } from "../lib/selfhost-qa"
 import { pruneUnusedTtsFiles } from "../modules/player/entry-tts"
 import { settingSyncQueue } from "../modules/settings/sync-queue"
 import { initAnalytics } from "./analytics"
@@ -44,9 +45,11 @@ export const initializeApp = async () => {
 
   await initDeviceType()
   await initializeDB()
-  void apm("migrateLegacyApiSession", migrateLegacyApiSession).catch((error) => {
-    console.error("migrateLegacyApiSession failed", error)
-  })
+  if (!selfhostQAOrigin) {
+    void apm("migrateLegacyApiSession", migrateLegacyApiSession).catch((error) => {
+      console.error("migrateLegacyApiSession failed", error)
+    })
+  }
 
   await apm("migrateDatabase", migrateDatabase)
   initializeDayjs()
@@ -59,7 +62,7 @@ export const initializeApp = async () => {
 
   dataHydratedTime = Date.now() - dataHydratedTime
   await apm("hydrateQueryClient", hydrateQueryClient)
-  await apm("initializeAppCheck", initializeAppCheck)
+  if (!selfhostQAOrigin) await apm("initializeAppCheck", initializeAppCheck)
   runWhenIdle(() => {
     // Prune TTS files of earlier sessions once the player can tell which one it still plays
     void apm("initializePlayer", initializePlayer).then(pruneUnusedTtsFiles)

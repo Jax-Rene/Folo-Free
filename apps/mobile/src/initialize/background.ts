@@ -6,6 +6,8 @@ import * as TaskManager from "expo-task-manager"
 
 import { getUISettings } from "../atoms/settings/ui"
 import { setBadgeCountAsyncWithPermission } from "../lib/permission"
+import { isSelfhostQA } from "../lib/selfhost-config"
+import { checkReaderUpdate } from "../modules/ota/reader-update"
 
 const BACKGROUND_FETCH_TASK = "background-fetch"
 
@@ -13,6 +15,7 @@ const BACKGROUND_FETCH_TASK = "background-fetch"
 // async function, otherwise iOS may not find the handler when the background
 // task fires and will crash with "No launch handler registered".
 TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
+  if (isSelfhostQA) await checkReaderUpdate()
   const user = whoami()
   const { showUnreadCountBadgeMobile } = getUISettings()
   if (!user || !showUnreadCountBadgeMobile) {
@@ -32,6 +35,6 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
 
 export async function initBackgroundTask() {
   return BackgroundTask.registerTaskAsync(BACKGROUND_FETCH_TASK, {
-    minimumInterval: 60 * 15, // 15 minutes
+    minimumInterval: isSelfhostQA ? 60 * 6 : 60 * 15,
   })
 }

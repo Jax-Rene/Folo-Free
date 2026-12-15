@@ -13,6 +13,7 @@ import { InteractionManager, Platform } from "react-native"
 
 import { rememberHandledLaunchLink } from "@/src/lib/launch-link"
 import { proxyEnv } from "@/src/lib/proxy-env"
+import { selfhostQAOrigin } from "@/src/lib/selfhost-qa"
 
 import type { StorePolicyResponse } from "./client"
 import { fetchStorePolicy } from "./client"
@@ -184,6 +185,7 @@ const refreshStorePolicyInBackground = ({
   setStorePolicy: Dispatch<SetStateAction<StorePolicyResponse | null>>
   shouldCancel?: () => boolean
 }) => {
+  if (selfhostQAOrigin) return
   void fetchStorePolicy({
     baseUrl: proxyEnv.OTA_URL,
     product: OtaProduct,

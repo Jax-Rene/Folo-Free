@@ -2,7 +2,7 @@
   "name": "@follow/mobile",
   "version": "0.6.4",
   "private": true,
-  "main": "src/main.tsx",
+  "main": "src/entry.ts",
   "scripts": {
     "android": "expo run:android",
     "bump": "vv",

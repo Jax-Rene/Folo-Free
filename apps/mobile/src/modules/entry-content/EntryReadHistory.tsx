@@ -5,13 +5,14 @@ import { View } from "react-native"
 import { UserAvatar } from "@/src/components/ui/avatar/UserAvatar"
 import { NativePressable } from "@/src/components/ui/pressable/NativePressable"
 import { useNavigation } from "@/src/lib/navigation/hooks"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { ProfileScreen } from "@/src/screens/(modal)/ProfileScreen"
 
 export const EntryReadHistory = ({ entryId }: { entryId: string }) => {
-  const isLoggedIn = useIsLoggedIn()
-  const data = useEntryReadHistory(entryId, 6, isLoggedIn)
+  const showHistory = useIsLoggedIn() && !isSelfhostQA
+  const data = useEntryReadHistory(entryId, 6, showHistory)
   const navigation = useNavigation()
-  if (!isLoggedIn || !data?.entryReadHistories) return null
+  if (!showHistory || !data?.entryReadHistories) return null
   return (
     <View className="flex-row items-center justify-center">
       {data?.entryReadHistories.userIds.map((userId, index) => {

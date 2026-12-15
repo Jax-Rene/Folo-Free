@@ -7,7 +7,7 @@ import { useAtom } from "jotai"
 import * as React from "react"
 import { useCallback, useEffect } from "react"
 import { useTranslation } from "react-i18next"
-import { Dimensions, Pressable, StyleSheet, View } from "react-native"
+import { Dimensions, Platform, Pressable, StyleSheet, View } from "react-native"
 import { runOnJS, runOnUI } from "react-native-reanimated"
 
 import { openLink } from "@/src/lib/native"
@@ -31,6 +31,7 @@ type EntryContentWebViewProps = {
   noMedia?: boolean
   showReadability?: boolean
   showTranslation?: boolean
+  bilingualHtml?: string
   /**
    * Whether the content is still being requested. Once it is not, missing content shows a
    * message instead of the spinner. Without it, the spinner shows while the content is missing.
@@ -59,12 +60,16 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
   const externalUrl = useEntryExternalUrl(props.entryId)
 
   const entryInWebviewRef = useRefValue(entryInWebview)
+  // On Android the initial layout can precede the bundled renderer's JS bridge.
+  const resendEntry = useCallback(() => {
+    WebViewManager.setEntry(entryInWebviewRef.current)
+  }, [entryInWebviewRef])
   const resendSignalRef = React.useRef(props.resendSignal)
   useEffect(() => {
     if (props.resendSignal === resendSignalRef.current) return
     resendSignalRef.current = props.resendSignal
-    WebViewManager.setEntry(entryInWebviewRef.current)
-  }, [entryInWebviewRef, props.resendSignal])
+    resendEntry()
+  }, [resendEntry, props.resendSignal])
 
   const handleSeekAudio = useCallback(
     async (e: AudioSeekEvent) => {
@@ -143,7 +148,13 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
   useEffect(() => {
     // Reset the shared container height before the next entry content arrives.
     setContentHeight(Dimensions.get("window").height)
-  }, [props.entryId, props.showReadability, props.showTranslation, setContentHeight])
+  }, [
+    props.entryId,
+    props.showReadability,
+    props.showTranslation,
+    props.bilingualHtml,
+    setContentHeight,
+  ])
 
   return (
     <>
@@ -160,6 +171,7 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
         >
           <NativeWebView
             style={styles.webView}
+            onRendererReady={Platform.OS === "android" ? resendEntry : undefined}
             onContentHeightChange={(e) => {
               setContentHeight(e.nativeEvent.height)
             }}

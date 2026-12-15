@@ -22,7 +22,9 @@ import { LightboxStateProvider } from "../components/ui/lightbox/lightboxState"
 import { ImageProxyAccessSync } from "../lib/image-proxy-access"
 import { getMobileBillingProvider } from "../lib/payment"
 import { queryClient } from "../lib/query-client"
+import { isSelfhostQA } from "../lib/selfhost-config"
 import { getUIKitAlphaVariables } from "../lib/uikit-colors"
+import { ReaderUpdateListener } from "../modules/ota/ReaderUpdates"
 import { TtsStreamProvider } from "../modules/player/TtsStreamProvider"
 import { TimelineSelectorDragProgressProvider } from "../modules/screen/atoms"
 import { ApiConnectionNotice } from "./ApiConnectionNotice"
@@ -34,11 +36,13 @@ import { ServerConfigsLoader } from "./ServerConfigsLoader"
 
 // Only the store this build sells through connects its billing library. Android installs from
 // outside Google Play use Stripe and mount neither.
-const storeBillingContexts = {
-  "app-store": [<AppleIAPProvider children={null} />],
-  "google-play": [<GooglePlayBillingProvider children={null} />],
-  stripe: [],
-}[getMobileBillingProvider()]
+const storeBillingContexts = isSelfhostQA
+  ? []
+  : {
+      "app-store": [<AppleIAPProvider children={null} />],
+      "google-play": [<GooglePlayBillingProvider children={null} />],
+      stripe: [],
+    }[getMobileBillingProvider()]
 
 const contexts = [
   <MigrationProvider children={null} />,
@@ -70,6 +74,7 @@ export const RootProviders = ({ children }: { children: ReactNode }) => {
       <ComposeContextProvider contexts={contexts}>
         {children}
         <ServerConfigsLoader />
+        {isSelfhostQA && <ReaderUpdateListener />}
         <ImageProxyAccessSync />
         <ApiConnectionNotice />
         <TtsStreamProvider />

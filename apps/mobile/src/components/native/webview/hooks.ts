@@ -16,6 +16,7 @@ interface UseWebViewEntryOptions {
   noMedia?: boolean
   showReadability?: boolean
   showTranslation?: boolean
+  bilingualHtml?: string
 }
 
 /**
@@ -48,6 +49,7 @@ export function useWebViewEntry({
   noMedia,
   showReadability,
   showTranslation,
+  bilingualHtml,
 }: UseWebViewEntryOptions) {
   const entry = useEntry(entryId, (state) => state)
   const language = useActionLanguage()
@@ -94,7 +96,8 @@ export function useWebViewEntry({
     const translatedContent = showReadability
       ? translation?.readabilityContent
       : translation?.content
-    const content = showTranslation ? translatedContent || entryContent : entryContent
+    const content =
+      bilingualHtml ?? (showTranslation ? translatedContent || entryContent : entryContent)
 
     return {
       ...entry,
@@ -103,6 +106,7 @@ export function useWebViewEntry({
     }
   }, [
     entry,
+    bilingualHtml,
     showReadability,
     showTranslation,
     spotlightRules,

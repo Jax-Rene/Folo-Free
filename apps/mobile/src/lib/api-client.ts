@@ -16,10 +16,11 @@ import { getUserAgent } from "./native/user-agent"
 import { destination } from "./navigation/biz/Destination"
 import { trackFetch } from "./network-activity"
 import { proxyEnv } from "./proxy-env"
+import { selfhostQAFetch, selfhostQAOrigin } from "./selfhost-qa"
 import { createUnauthorizedSessionCheck } from "./session-check"
 
 // Tracked so a runtime reload can wait for the requests to settle first (see `reload-app.ts`).
-const trackedFetch = trackFetch(fetch)
+const trackedFetch = trackFetch(selfhostQAOrigin ? selfhostQAFetch : fetch)
 
 export const followClient = new FollowClient({
   credentials: "omit",
@@ -53,7 +54,6 @@ followClient.addRequestInterceptor(async (ctx) => {
   header["X-Session-Id"] = getSessionId()
   header["User-Agent"] = await getUserAgent()
   header["cookie"] = await getCookie()
-
   const apiHeader = createMobileAPIHeaders({
     version: nativeApplicationVersion || "",
     rnPlatform: {

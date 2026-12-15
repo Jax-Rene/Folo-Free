@@ -22,6 +22,8 @@ import { Text } from "@/src/components/ui/typography/Text"
 import { DiscordCuteFiIcon } from "@/src/icons/discord_cute_fi"
 import { GithubCuteFiIcon } from "@/src/icons/github_cute_fi"
 import { SocialXCuteReIcon } from "@/src/icons/social_x_cute_re"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
+import { ReaderUpdateSettings } from "@/src/modules/ota/ReaderUpdates"
 import { useMobileReviewPromptState } from "@/src/modules/review-prompt/use-review-prompt-state"
 import {
   isMobileNativeReviewAvailable,
@@ -84,7 +86,7 @@ export const AboutScreen = () => {
     resolveOtaReleaseVersion(currentlyRunning.manifest) ??
     normalizeOtaVersion(currentlyRunning.runtimeVersion) ??
     normalizeOtaVersion(Updates.runtimeVersion)
-  const appVersionLabel = `${appVersion} (${buildId})${otaVersion ? ` · OTA ${otaVersion}` : ""}`
+  const appVersionLabel = `${appVersion} (${buildId})${!isSelfhostQA && otaVersion ? ` · OTA ${otaVersion}` : ""}`
   const { distribution, platform, rateTarget, storageKey, userId } = useMobileReviewPromptState()
 
   const handleRateFolo = async () => {
@@ -132,11 +134,14 @@ export const AboutScreen = () => {
       className="bg-system-grouped-background"
       contentViewClassName="pt-6"
     >
+      {isSelfhostQA && <ReaderUpdateSettings />}
       <GroupedInsetListCard>
         <GroupedInsetListBaseCell className="flex-col py-6">
           <View className="flex-1 items-center justify-center">
             <Logo height={80} width={80} />
-            <Text className="mt-4 text-2xl font-semibold text-label">Folo</Text>
+            <Text className="mt-4 text-2xl font-semibold text-label">
+              {isSelfhostQA ? "Folo Free" : "Folo"}
+            </Text>
             <Text className="font-mono text-sm text-tertiary-label">{appVersionLabel}</Text>
           </View>
           <View className="mt-6 flex-1">

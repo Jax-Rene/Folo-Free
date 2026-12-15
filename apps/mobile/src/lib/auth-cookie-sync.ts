@@ -273,6 +273,7 @@ const managedAuthCookieNames = new Set([
   "better-auth.dont_remember",
   "better-auth.trust_device",
   "better-auth.session_token",
+  "folo-selfhost.session_token",
   "better-auth.session_data",
   "better-auth.last_used_login_method",
   "__Secure-better-auth.two_factor",
