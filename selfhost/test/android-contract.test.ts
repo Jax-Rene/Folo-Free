@@ -145,6 +145,20 @@ for (const nativeReader of [false, true]) {
     assert.equal(detail.status, 200)
     assert.match((await detail.json()).data.entries.content, /Fixture article body/)
     const summary = `/ai/summary?id=${id}&language=zh-CN&target=content`
+    const translate = "/ai/translation"
+    const languages = "/local/ai-languages"
+    const change = { action: "translation", language: "ja" }
+    assert.equal((await request(reader, translate, "POST", { id, language: "ja" })).status, 404)
+    for (const [path, method] of [
+      [translate, "POST"],
+      [languages, "GET"],
+      [languages, "PATCH"],
+    ]) {
+      assert.equal(
+        (await fetch(base + path, { method, headers: { ...qa, cookie: reader } })).status,
+        nativeReader ? 401 : 403,
+      )
+    }
     assert.equal((await request(reader, summary)).status, 404)
     assert.equal(
       (await fetch(base + summary, { headers: { ...qa, cookie: reader } })).status,
@@ -156,6 +170,25 @@ for (const nativeReader of [false, true]) {
       assert.equal((await request(writer, `/ai/summary?id=${id}&target=other`)).status, 400)
       assert.equal((await request(writer, "/ai/summary?id=123")).status, 404)
       assert.equal((await request(writer, summary)).status, 503)
+      for (const language of ["", "constructor", "xx", null, ["ja"]]) {
+        assert.equal((await request(writer, translate, "POST", { id, language })).status, 400)
+      }
+      assert.equal((await request(writer, translate, "POST", { language: "ja" })).status, 400)
+      assert.equal((await request(writer, translate, "POST", { id, language: "ja" })).status, 503)
+      assert.equal(
+        (await request(writer, languages, "PATCH", { ...change, language: "xx" })).status,
+        400,
+      )
+      assert.equal(
+        (await request(writer, languages, "PATCH", { ...change, action: "other" })).status,
+        400,
+      )
+      const saved = await request(writer, languages, "PATCH", change)
+      assert.deepEqual((await saved.json()).preferences, { summary: "", translation: "ja" })
+      assert.deepEqual((await (await request(reader, languages)).json()).preferences, {
+        summary: "",
+        translation: "ja",
+      })
       assert.equal(
         (await request(writer, "/local/ai", "POST", { id, action: "summary" })).status,
         404,

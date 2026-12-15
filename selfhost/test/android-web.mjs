@@ -85,6 +85,7 @@ try {
   const origin = `https://127.0.0.1:${server.address().port}`
   const summaryText = "- Isolated fixture summary"
   let summaryCalls = 0
+  let translationCalls = 0
   const app = createApp(store, {
     password,
     email,
@@ -93,6 +94,20 @@ try {
     key: randomUUID(),
     send: async (_url, init) => {
       const { messages } = JSON.parse(init.body)
+      const target = messages[0].content.match(
+        /Translate each value of the input JSON object into ([a-z-]+)\./i,
+      )?.[1]
+      if (target) {
+        const source = JSON.parse(messages[1].content)
+        assert.deepEqual(Object.values(source), ["Isolated article", "Rendered fixture paragraph"])
+        const [title, body] = Object.keys(source)
+        const content = JSON.stringify({
+          [body]: `Translated body ${target}`,
+          [title]: `Translated heading ${target}`,
+        })
+        translationCalls++
+        return Response.json({ choices: [{ message: { content } }] })
+      }
       assert.match(messages[0].content, /Summarize the article/)
       assert.match(messages[1].content, /Rendered fixture paragraph/)
       summaryCalls++
@@ -154,10 +169,11 @@ try {
   const cookie = await restored.getCookie()
   assert.ok(cookie.includes("folo-selfhost.session_token="))
   const client = () =>
-    new FollowClient({ baseURL: origin, credentials: "omit", headers: { ...headers, cookie } }).api
+    new FollowClient({ baseURL: origin, credentials: "omit", headers: { ...headers, cookie } })
   console.log("PASS Expo client recreation with simulated platform storage")
-  assert.equal((await client().auth.getSession()).user.email, email)
-  const api = client()
+  assert.equal((await client().api.auth.getSession()).user.email, email)
+  const sdk = client()
+  const { api } = sdk
   assert.equal((await api.subscriptions.get()).data.length, 1)
   const list = await api.entries.list({ read: false })
   const id = list.data[0].entries.id
@@ -190,6 +206,50 @@ try {
   assert.deepEqual(await webSummary.json(), { text: summaryText, cached: true })
   assert.equal(summaryCalls, 2)
   console.log("PASS native SDK summary, language isolation and web cache reuse")
+  const settings = "/local/ai-languages"
+  const change = (action, language) =>
+    sdk.request(settings, {
+      method: "PATCH",
+      body: { action, language },
+    })
+  const languages = await sdk.request(settings)
+  assert.equal(Object.keys(languages.languages).length, 15)
+  assert.deepEqual(languages.preferences, { summary: "", translation: "" })
+  await change("summary", "fr")
+  await change("translation", "ja")
+  const webSettings = await page.request.get(origin + settings)
+  assert.deepEqual((await webSettings.json()).preferences, { summary: "fr", translation: "ja" })
+  const translate = async (language) =>
+    (
+      await sdk.request("/ai/translation", {
+        method: "POST",
+        body: { id, language },
+      })
+    ).data
+  const japanese = await translate("ja")
+  assert.equal(japanese.title, "Translated heading ja")
+  assert.match(
+    japanese.html,
+    /Rendered fixture paragraph<span lang="ja" dir="auto">Translated body ja<\/span>/,
+  )
+  const webTranslation = await page.request.post(`${origin}/local/ai`, {
+    headers: { origin },
+    data: { id, action: "translation", language: "ja" },
+  })
+  const { cached, title, html } = await webTranslation.json()
+  assert.ok(cached)
+  assert.deepEqual({ title, html }, japanese)
+  assert.match((await translate("ar")).html, /lang="ar" dir="auto">Translated body ar/)
+  assert.deepEqual(await translate("ja"), japanese)
+  assert.equal(translationCalls, 2)
+  assert.equal(summaryCalls, 2)
+  await page.request.patch(origin + settings, {
+    headers: { origin },
+    data: { action: "summary", language: "" },
+  })
+  assert.deepEqual((await sdk.request(settings)).preferences, { summary: "", translation: "ja" })
+  assert.deepEqual(await change("translation", ""), languages)
+  console.log("PASS independent language settings, translated title, aligned body and web cache")
   await api.reads.markAsRead({ entryIds: [id] })
   await page.reload()
   await expect(page.locator("#list .item.seen")).toContainText("Isolated article")

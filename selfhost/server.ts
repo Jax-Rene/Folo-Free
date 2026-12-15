@@ -108,6 +108,9 @@ export function createApp(store: Store, config: Config) {
     "POST /entries/stream",
     "GET /entries/check-new",
     "GET /ai/summary",
+    "POST /ai/translation",
+    "GET /local/ai-languages",
+    "PATCH /local/ai-languages",
     "GET /reads",
     "GET /reads/total-count",
     "POST /reads",
@@ -318,16 +321,22 @@ export function createApp(store: Store, config: Config) {
     if (!b || typeof b !== "object" || Array.isArray(b))
       throw new Problem(400, "Expected JSON object")
     const id = str(b.entryId ?? b.id ?? params.id ?? params.entryId)
-    if (native && route === "GET /ai/summary") {
-      const language = params.language === "fr-FR" ? "fr" : (params.language ?? "zh-CN")
+    if (native && (route === "GET /ai/summary" || route === "POST /ai/translation")) {
+      const summary = route === "GET /ai/summary"
+      const requested = summary ? (params.language ?? "zh-CN") : b.language
+      const language = requested === "fr-FR" ? "fr" : requested
       if (
         !/^[1-9]\d*$/.test(id) ||
+        typeof language !== "string" ||
         !Object.hasOwn(languages, language) ||
         !["content", "readabilityContent"].includes(params.target ?? "content")
       )
-        throw new Problem(400, "Invalid summary request")
-      // Both SDK targets use the stored article. Share the web reader's summary cache.
-      return data((await ai(id, "summary", language)).text)
+        throw new Problem(400, "Invalid reader AI request")
+      // Both SDK targets use the stored article and the web reader's per-language cache.
+      const result = await ai(id, summary ? "summary" : "translation", language)
+      return data(
+        "html" in result ? { title: result.title, html: localImages(result.html) } : result.text,
+      )
     }
     if (path.startsWith("/entries/read-histories/"))
       return data({ users: {}, total: 0, entryReadHistories: null })

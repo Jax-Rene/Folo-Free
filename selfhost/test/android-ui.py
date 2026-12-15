@@ -166,7 +166,7 @@ def wait(step, match, timeout=45, scroll=False):
         time.sleep(0.4)
     # Only known test IDs and class names, never view text, XML or screenshots.
     ids = {n.get("resource-id", "").split("/")[-1] for n in nodes}
-    known = sorted(x for x in ids if re.fullmatch(r"(?:qa|login|settings|tab|timeline)-[a-zA-Z-]+", x))
+    known = sorted(x for x in ids if re.fullmatch(r"(?:qa|login|settings|tab|timeline|reader)-[a-zA-Z-]+", x))
     classes = sorted({n.get("class", "") for n in nodes if n.get("package") == APP})
     print("Last screen", known, classes, flush=True)
     for node in nodes:
@@ -218,6 +218,24 @@ def article_text(nodes, text):
             if x2 > x1 and y2 > y1:
                 return node
     return None
+
+
+def bilingual_reading():
+    tap(element("reader-translation-language"))
+    tap(wait("Chinese option", lambda nodes: article_text(nodes, "简体中文")))
+    wait("saved language", lambda nodes: article_text(nodes, "简体中文")
+         if select(nodes, "reader-translation") is not None else None)
+    tap(element("reader-translation"))
+    wait("translated title", lambda nodes: article_text(nodes, "translated heading zh-cn"))
+    wait("bilingual paragraphs", lambda nodes: article_text(nodes, "translated body zh-cn")
+         if article_text(nodes, "rendered fixture paragraph") is not None else None, scroll=True)
+    print("PASS Android language selection and bilingual title and paragraph", flush=True)
+    tap(element("reader-translation"))
+    wait("original text", lambda nodes: article_text(nodes, "rendered fixture paragraph")
+         if article_text(nodes, "translated body") is None
+         and article_text(nodes, "translated heading") is None else None)
+    wait("independent summary", lambda nodes: article_text(nodes, "isolated fixture summary"))
+    print("PASS Android original restored with summary intact", flush=True)
 
 
 def confirm(nodes):
@@ -280,6 +298,7 @@ def main():
         print("PASS Android AI summary rendered", flush=True)
         wait("article renderer", lambda nodes: article_text(nodes, "rendered fixture paragraph"))
         print("PASS Android article rendered", flush=True)
+        bilingual_reading()
         adb("input", "keyevent", "BACK")
     except RuntimeError:
         render_failed = True

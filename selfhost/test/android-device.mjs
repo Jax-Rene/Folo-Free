@@ -36,6 +36,9 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
     "POST /entries",
     "POST /entries/stream",
     "GET /ai/summary",
+    "GET /local/ai-languages",
+    "PATCH /local/ai-languages",
+    "POST /ai/translation",
     "POST /reads",
   ])
   const observed = new Set()
@@ -68,6 +71,16 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
   }
   assert.ok(session && loaded && marked && signedOut, "Missing Android reader requests")
   assert.ok(observed.has("GET /ai/summary 200"), "Missing successful Android summary request")
+  for (const route of [
+    "GET /local/ai-languages",
+    "PATCH /local/ai-languages",
+    "POST /ai/translation",
+  ]) {
+    assert.ok(observed.has(`${route} 200`), `Missing successful Android request: ${route}`)
+  }
+  const settings = await page.request.get(`${origin}/local/ai-languages`)
+  assert.deepEqual((await settings.json()).preferences, { summary: "", translation: "zh-CN" })
+  console.log("PASS Android translation preference visible in browser")
   const response = await fetch(`${origin}/better-auth/get-session`, {
     headers: {
       "x-folo-native": "android-reader-v1",

@@ -51,6 +51,22 @@ describe("style elements", () => {
     return container
   }
 
+  test("preserves the language and direction of a translation after its source", async () => {
+    const entry = await renderEntry(
+      '<p>Morning<span lang="ar" dir="auto">صباح الخير</span></p><p>Evening<span lang="ja" dir="auto">こんばんは</span></p>',
+    )
+    expect(
+      [...entry.querySelectorAll('p > span[dir="auto"]')].map((node) => [
+        node.previousSibling?.textContent,
+        node.getAttribute("lang"),
+        node.textContent,
+      ]),
+    ).toEqual([
+      ["Morning", "ar", "صباح الخير"],
+      ["Evening", "ja", "こんばんは"],
+    ])
+  })
+
   test("renders SVG style CSS as text", async () => {
     const css = ".a > .b { fill: red }"
     const entry = await renderEntry(

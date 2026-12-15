@@ -54,6 +54,7 @@ jobs:
           pnpm --dir apps/mobile run typecheck
           npm --prefix selfhost run typecheck
           pnpm --dir apps/mobile run test
+          pnpm --dir apps/mobile/web-app/html-renderer run test
           npm --prefix selfhost test
           CHROMIUM_PATH=$(command -v google-chrome) node selfhost/test/android-web.mjs
       - name: Check native app identity before packaging
@@ -67,8 +68,8 @@ jobs:
           const assert = require('node:assert/strict')
           const config = require(process.argv[2])
           assert.equal(config.android.package, 'dev.jaxrene.folo.selfhost.reader')
-          assert.equal(config.version, '0.6.5')
-          assert.equal(config.android.versionCode, 2)
+          assert.equal(config.version, '0.6.6')
+          assert.equal(config.android.versionCode, 3)
           assert.equal(config.scheme, 'folo-selfhost-qa')
           assert.equal(config.android.googleServicesFile, undefined)
           assert.equal(config.android.allowBackup, false)

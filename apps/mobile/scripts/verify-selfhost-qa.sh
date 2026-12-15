@@ -4,7 +4,7 @@ apk=${1:?Expected an APK path}
 tools="${ANDROID_HOME:?Android SDK required}/build-tools/36.0.0"
 "$tools/apksigner" verify --verbose --print-certs "$apk"
 package=$("$tools/aapt" dump badging "$apk" | grep '^package:')
-[[ "$package" == "package: name='dev.jaxrene.folo.selfhost.reader' versionCode='2' versionName='0.6.5'"* ]]
+[[ "$package" == "package: name='dev.jaxrene.folo.selfhost.reader' versionCode='3' versionName='0.6.6'"* ]]
 echo "$package"
 PYTHONPATH=scripts python3 -B - "$apk" <<'PY'
 import re, sys, zipfile

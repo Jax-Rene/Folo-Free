@@ -31,6 +31,7 @@ type EntryContentWebViewProps = {
   noMedia?: boolean
   showReadability?: boolean
   showTranslation?: boolean
+  bilingualHtml?: string
   /**
    * Whether the content is still being requested. Once it is not, missing content shows a
    * message instead of the spinner. Without it, the spinner shows while the content is missing.
@@ -147,7 +148,13 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
   useEffect(() => {
     // Reset the shared container height before the next entry content arrives.
     setContentHeight(Dimensions.get("window").height)
-  }, [props.entryId, props.showReadability, props.showTranslation, setContentHeight])
+  }, [
+    props.entryId,
+    props.showReadability,
+    props.showTranslation,
+    props.bilingualHtml,
+    setContentHeight,
+  ])
 
   return (
     <>
