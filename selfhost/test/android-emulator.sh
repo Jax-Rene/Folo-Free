@@ -6,6 +6,10 @@ export ANDROID_SERIAL=emulator-5554
 export ANDROID_AVD_HOME="$RUNNER_TEMP/reader-avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 mkdir "$ANDROID_AVD_HOME"
+if ! command -v tesseract >/dev/null; then
+  sudo apt-get -qq update
+  sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+fi
 adb start-server
 [[ -z "$(adb devices | tail -n +2 | tr -d '[:space:]')" ]]
 sudo chgrp "$(id -g)" /dev/kvm

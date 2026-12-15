@@ -251,6 +251,28 @@ def language_menu(action):
     return wait(action + " language", trigger)
 
 
+def fixture_body(nodes, translated=True):
+    # WebView accessibility can lag behind the pixels when the article changes
+    # in place. Read only the synthetic article and never store or log the frame.
+    if (select(nodes, "reader-translation") is None
+            or article_text(nodes, "isolated article") is None
+            or any(n.get("class") == "android.widget.EditText" for n in nodes)):
+        return None
+    if (article_text(nodes, "translated heading zh-cn") is not None) != translated:
+        return None
+    frame = subprocess.run(["adb", "-s", SERIAL, "exec-out", "screencap", "-p"],
+                           capture_output=True, check=True, timeout=15)
+    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6"],
+                            input=frame.stdout, capture_output=True, check=True, timeout=15)
+    text = re.sub(rb"[^a-z]", b"", result.stdout.lower())
+    original = b"renderedfixtureparagraph" in text
+    translation = b"translatedbodyzhcn" in text
+    print("Fixture body visible", original, "translation visible", translation, flush=True)
+    if original and (translation if translated else b"translatedbody" not in text):
+        return True
+    return None
+
+
 def bilingual_reading():
     tap(language_menu("translation"))
     tap(wait("Chinese option", lambda nodes: article_text(nodes, "简体中文")))
@@ -258,21 +280,18 @@ def bilingual_reading():
          if select(nodes, "reader-translation") is not None else None)
     tap(element("reader-translation"))
     wait("translated title", lambda nodes: article_text(nodes, "translated heading zh-cn"))
-    wait("bilingual paragraphs", lambda nodes: article_text(nodes, "translated body zh-cn")
-         if article_text(nodes, "rendered fixture paragraph") is not None else None, scroll=True)
+    wait("bilingual paragraphs", fixture_body)
     print("PASS Android language selection and bilingual title and paragraph", flush=True)
     tap(element("reader-translation"))
-    wait("original text", lambda nodes: article_text(nodes, "rendered fixture paragraph")
-         if article_text(nodes, "translated body") is None
-         and article_text(nodes, "translated heading") is None else None)
+    wait("original text", lambda nodes: fixture_body(nodes, translated=False))
     wait("independent summary", lambda nodes: article_text(nodes, "isolated fixture summary"))
     print("PASS Android original restored with summary intact", flush=True)
     tap(element("reader-translation"))
-    wait("cached translation", lambda nodes: article_text(nodes, "translated body zh-cn"))
+    wait("cached translation", fixture_body)
     tap(language_menu("summary"))
     tap(wait("Japanese option", lambda nodes: article_text(nodes, "日本語")))
-    wait("independent languages", lambda nodes: article_text(nodes, "isolated fixture summary ja")
-         if article_text(nodes, "translated body zh-cn") is not None else None)
+    wait("independent languages", lambda nodes: fixture_body(nodes)
+         if article_text(nodes, "isolated fixture summary ja") is not None else None)
     print("PASS Android changed summary language while keeping the translation", flush=True)
 
 
