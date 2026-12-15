@@ -25,7 +25,7 @@ private val client by lazy {
     .followSslRedirects(false)
     .connectTimeout(12, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
-    .callTimeout(5, TimeUnit.MINUTES)
+    .callTimeout(45, TimeUnit.SECONDS)
     .build()
 }
 
@@ -88,14 +88,17 @@ internal class ReaderRelease(private val context: Context) {
       return mapOf("status" to "current")
     }
 
-    fun <T> get(path: String, read: (ResponseBody) -> T): T {
+    fun <T> get(path: String, download: Boolean = false, read: (ResponseBody) -> T): T {
       val request = Request.Builder()
         .url(requireNotNull(base.resolve(path)))
         .header("x-folo-native", "android-reader-v1")
         .header("expo-origin", "folo-selfhost-qa://")
         .header("Cookie", cookie)
         .build()
-      return client.newCall(request).execute().use { response ->
+      val call = client.newCall(request)
+      // A full APK can take several minutes over Wi-Fi. Keep the 30s idle read timeout.
+      if (download) call.timeout().timeout(45, TimeUnit.MINUTES)
+      return call.execute().use { response ->
         check(response.code == 200 && response.header("x-folo-native") == "android-reader-v1")
         read(requireNotNull(response.body))
       }
@@ -118,14 +121,14 @@ internal class ReaderRelease(private val context: Context) {
       if (mode != "metered" && !wifi()) return release.result("wifi")
       val partial = File(context.cacheDir, "reader-update-part.apk")
       try {
-        get("/local/android-update.apk?sha256=" + release.digest) { body ->
+        get("/local/android-update.apk?sha256=" + release.digest, download = true) { body ->
           check(body.contentLength() == release.size)
           val input = body.source()
           partial.sink().buffer().use { output ->
             var remaining = release.size
             while (remaining > 0) {
               check(mode == "metered" || wifi())
-              val count = minOf(remaining, 1024L * 1024)
+              val count = minOf(remaining, 256L * 1024)
               output.write(input, count)
               remaining -= count
             }

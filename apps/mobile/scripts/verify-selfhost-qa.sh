@@ -4,7 +4,7 @@ apk=${1:?Expected an APK path}
 tools="${ANDROID_HOME:?Android SDK required}/build-tools/36.0.0"
 "$tools/apksigner" verify --verbose --print-certs "$apk"
 package=$("$tools/aapt" dump badging "$apk" | grep '^package:')
-[[ "$package" == "package: name='dev.jaxrene.folo.selfhost.reader' versionCode='4' versionName='0.6.7'"* ]]
+[[ "$package" == "package: name='dev.jaxrene.folo.selfhost.reader' versionCode='5' versionName='0.6.8'"* ]]
 permissions=$("$tools/aapt" dump permissions "$apk")
 for permission in REQUEST_INSTALL_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION ACCESS_NETWORK_STATE; do
   grep -q "android.permission.$permission'" <<< "$permissions"
