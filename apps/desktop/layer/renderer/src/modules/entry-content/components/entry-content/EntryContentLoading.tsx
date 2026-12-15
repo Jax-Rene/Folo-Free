@@ -3,7 +3,7 @@ import { LoadingCircle, LoadingWithIcon } from "@follow/components/ui/loading/in
 import { getUrlIcon } from "@follow/utils/utils"
 
 export const EntryContentLoading = (props: { icon?: string | null }) => {
-  if (!props.icon) {
+  if (!props.icon || import.meta.env.VITE_SELF_HOSTED === "1") {
     return <LoadingWithIcon size="large" icon={<i className="i-mgc-docment-cute-re" />} />
   }
   return (

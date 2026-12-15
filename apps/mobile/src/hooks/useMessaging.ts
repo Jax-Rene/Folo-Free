@@ -26,6 +26,7 @@ import {
 import { useNavigation } from "@/src/lib/navigation/hooks"
 import { requestNotificationPermission } from "@/src/lib/permission"
 import { PUSH_TOKEN_STORAGE_KEY } from "@/src/lib/push-token"
+import { selfhostQAOrigin } from "@/src/lib/selfhost-qa"
 import { EntryDetailScreen } from "@/src/screens/(stack)/entries/[entryId]/EntryDetailScreen"
 
 async function saveMessagingToken(token: string) {
@@ -67,7 +68,7 @@ export function useUpdateMessagingToken() {
   })
 
   useEffect(() => {
-    if (!whoami?.id || !hasNotificationActions) return
+    if (selfhostQAOrigin || !whoami?.id || !hasNotificationActions) return
 
     const messaging = getMessaging(getApp())
     const unsubscribe = onTokenRefresh(messaging, (token) => {
@@ -82,6 +83,7 @@ export function useUpdateMessagingToken() {
 export function useMessaging() {
   const navigation = useNavigation()
   useEffect(() => {
+    if (selfhostQAOrigin) return
     function navigateToEntry(message: RemoteMessage) {
       if (
         !message.data ||

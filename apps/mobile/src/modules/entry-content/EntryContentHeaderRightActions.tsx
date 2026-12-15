@@ -33,6 +33,7 @@ import { Translate2CuteReIcon } from "@/src/icons/translate_2_cute_re"
 import { VoiceCuteReIcon } from "@/src/icons/voice_cute_re"
 import { hideIntelligenceGlowEffect, openLink } from "@/src/lib/native"
 import { useNavigation } from "@/src/lib/navigation/hooks"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { createLinkShareContent } from "@/src/lib/share"
 import { toast } from "@/src/lib/toast"
 import { showUpgradeRequiredDialog } from "@/src/modules/dialogs/UpgradeRequiredDialog"
@@ -139,6 +140,10 @@ const HeaderRightActionsImpl = ({
   }
 
   const toggleAITranslation = () => {
+    if (isSelfhostQA) {
+      setShowTranslation((prev) => !prev)
+      return
+    }
     if (isTranslationLocked) {
       showUpgradeRequiredDialog({
         requirement: { feature: "MAX_AI_ENTRY_TRANSLATION_PER_DAY", limitValue: 0 },
@@ -204,13 +209,13 @@ const HeaderRightActionsImpl = ({
       // inMenu: true,
     },
     isLoggedIn &&
-      !showAITranslationSetting && {
+      (isSelfhostQA || !showAITranslationSetting) && {
         key: "ShowTranslation",
         title: t("entry_content.header.show_translation"),
         icon: <Translate2CuteReIcon />,
         iconIOS: { name: "globe" },
         onPress: toggleAITranslation,
-        active: showTranslation && !isTranslationLocked,
+        active: showTranslation && (isSelfhostQA || !isTranslationLocked),
         isCheckbox: true,
         inMenu: true,
       },

@@ -5,6 +5,14 @@
 @source "./";
 @source "../../../../../packages";
 
+article span[lang][dir="auto"] {
+  display: block;
+  margin: 0.35em 0 0.75em;
+  opacity: 0.82;
+  font-weight: 400;
+  line-height: 1.7;
+}
+
 /* Reader text color presets, values are provided inline by the native bridge. */
 .reader-text-color {
   --tw-prose-body: var(--reader-body-light);

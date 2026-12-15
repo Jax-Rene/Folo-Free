@@ -13,12 +13,21 @@ import {
 import { UserAvatar } from "@/src/components/ui/avatar/UserAvatar"
 import { FeedIcon } from "@/src/components/ui/icon/feed-icon"
 import { Text } from "@/src/components/ui/typography/Text"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { EntryContentContext, useEntryContentContext } from "@/src/modules/entry-content/ctx"
 import { useSocialAuthorTitle } from "@/src/modules/feed/feed-title"
 
 import { EntryTranslation } from "../entry-list/templates/EntryTranslation"
 
-export const EntryTitle = ({ title, entryId }: { title: string; entryId: string }) => {
+export const EntryTitle = ({
+  title,
+  entryId,
+  translatedTitle,
+}: {
+  title: string
+  entryId: string
+  translatedTitle?: string
+}) => {
   const { showAITranslationAtom } = useEntryContentContext()
   const showTranslationOnce = useAtomValue(showAITranslationAtom)
   const translationSetting = useGeneralSettingKey("translation")
@@ -28,7 +37,7 @@ export const EntryTitle = ({ title, entryId }: { title: string; entryId: string 
   const translation = useEntryTranslation({
     entryId,
     language: actionLanguage,
-    enabled: enableTranslation,
+    enabled: !isSelfhostQA && enableTranslation,
   })
   const { titleHeightAtom } = use(EntryContentContext)
   const setTitleHeight = useSetAtom(titleHeightAtom)
@@ -41,7 +50,7 @@ export const EntryTitle = ({ title, entryId }: { title: string; entryId: string 
       <EntryTranslation
         className="text-title2 font-bold leading-snug text-label"
         source={title}
-        target={translation?.title}
+        target={isSelfhostQA ? translatedTitle : translation?.title}
         bilingual
       />
     </View>

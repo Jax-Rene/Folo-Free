@@ -2,7 +2,7 @@ import { useEntry } from "@follow/store/entry/hooks"
 import { SummaryGeneratingStatus } from "@follow/store/summary/enum"
 import { usePrefetchSummary, useSummary, useSummaryStatus } from "@follow/store/summary/hooks"
 import { useAtomValue } from "jotai"
-import type { FC } from "react"
+import type { ComponentProps, FC } from "react"
 import { useCallback, useMemo } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -59,7 +59,6 @@ const looksLikeMarkdown = (source: string) => {
 export const EntryAISummary: FC<{
   entryId: string
 }> = ({ entryId }) => {
-  const { t } = useTranslation()
   const ctx = useEntryContentContext()
   const showReadability = useAtomValue(ctx.showReadabilityAtom)
   const showAISummaryOnce = useAtomValue(ctx.showAISummaryAtom)
@@ -88,12 +87,6 @@ export const EntryAISummary: FC<{
   const maybeMarkdown = showReadability
     ? summary?.readabilitySummary || summary?.summary
     : summary?.summary
-  const normalizedSummary = useMemo(() => normalizeSummaryText(maybeMarkdown), [maybeMarkdown])
-  const summaryToShow = useMemo(() => {
-    if (!normalizedSummary) return null
-    if (!looksLikeMarkdown(normalizedSummary)) return normalizedSummary
-    return renderMarkdown(normalizedSummary)
-  }, [normalizedSummary])
   const status = useSummaryStatus({
     entryId,
     actionLanguage,
@@ -103,6 +96,29 @@ export const EntryAISummary: FC<{
     refetchSummary()
   }, [refetchSummary])
   if (!showAISummary) return null
+  return (
+    <EntrySummaryContent
+      text={maybeMarkdown}
+      pending={status === SummaryGeneratingStatus.Pending}
+      error={summaryError}
+      onRetry={status === SummaryGeneratingStatus.Error ? handleRetry : undefined}
+    />
+  )
+}
+
+export const EntrySummaryContent = ({
+  text,
+  ...state
+}: Pick<ComponentProps<typeof AISummary>, "pending" | "error" | "onRetry"> & {
+  text?: string | null
+}) => {
+  const { t } = useTranslation()
+  const normalizedSummary = useMemo(() => normalizeSummaryText(text), [text])
+  const summaryToShow = useMemo(() => {
+    if (!normalizedSummary) return null
+    if (!looksLikeMarkdown(normalizedSummary)) return normalizedSummary
+    return renderMarkdown(normalizedSummary)
+  }, [normalizedSummary])
   return (
     <ErrorBoundary
       fallbackRender={() => (
@@ -115,9 +131,7 @@ export const EntryAISummary: FC<{
         className="my-3"
         rawSummaryForCopy={normalizedSummary || undefined}
         summary={summaryToShow}
-        pending={status === SummaryGeneratingStatus.Pending}
-        error={summaryError}
-        onRetry={status === SummaryGeneratingStatus.Error ? handleRetry : undefined}
+        {...state}
       />
     </ErrorBoundary>
   )

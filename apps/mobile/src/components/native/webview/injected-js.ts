@@ -51,7 +51,7 @@ if(!window.webkit) {
 }
 `
 
-export const atStart = `
+export const readerBridge = `
 ;(() => {
   ${RNMessageHandlers}
   window.__RN__ = true
@@ -108,8 +108,9 @@ export const atStart = `
     window.addEventListener("load", sendReady)
   }
 })()
-${imageProxyFallback}
 `
+
+export const atStart = readerBridge + imageProxyFallback
 
 export const atEnd = `
 ;(() => {

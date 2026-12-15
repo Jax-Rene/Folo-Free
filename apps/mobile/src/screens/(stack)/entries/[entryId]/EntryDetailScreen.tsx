@@ -37,6 +37,7 @@ import { Eye2CuteReIcon } from "@/src/icons/eye_2_cute_re"
 import { openLink } from "@/src/lib/native"
 import { ScreenItemContext } from "@/src/lib/navigation/ScreenItemContext"
 import type { NavigationControllerView } from "@/src/lib/navigation/types"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { isWebUrl } from "@/src/lib/web-url"
 import {
   EntryContentContext,
@@ -53,6 +54,8 @@ import { EntryAISummary } from "@/src/modules/entry-content/EntryAISummary"
 import { EntryNavigationHeader } from "@/src/modules/entry-content/EntryNavigationHeader"
 import { useEntryExternalUrl } from "@/src/modules/entry-content/external-url"
 import { usePullUpToNext } from "@/src/modules/entry-content/pull-up-navigation/use-pull-up-navigation"
+import type { BilingualEntry } from "@/src/modules/entry-content/SelfhostAI"
+import { SelfhostAI } from "@/src/modules/entry-content/SelfhostAI"
 import { EntrySplitPaneContext } from "@/src/modules/entry-split/context"
 import { usePreferredFeedTitle } from "@/src/modules/feed/feed-title"
 import { useFloatingPlayerBarInset } from "@/src/modules/player/hooks"
@@ -173,6 +176,7 @@ const EntryReader = ({
   pullingUpProgress: SharedValue<number>
 }) => {
   usePrefetchEntryDetail(entryId, isInbox)
+  const [bilingual, setBilingual] = useState<BilingualEntry>()
   const entry = useEntry(entryId, (state) => ({
     title: state.title,
     summary: state.settings?.summary,
@@ -187,7 +191,7 @@ const EntryReader = ({
   const ctxValue = useMemo(
     () => ({
       showAISummaryAtom: atom(entry?.summary || false),
-      showAITranslationAtom: atom(!!entry?.translation || false),
+      showAITranslationAtom: atom(!isSelfhostQA && !!entry?.translation),
       showReadabilityAtom: atom(entry?.readability || false),
       showSourceContentAtom: atom(entry?.sourceContent || false),
       titleHeightAtom: atom(0),
@@ -231,17 +235,25 @@ const EntryReader = ({
                 <EntrySocialTitle entryId={entryId} />
               ) : (
                 <>
-                  <EntryTitle title={entry?.title || ""} entryId={entryId} />
+                  <EntryTitle
+                    title={entry?.title || ""}
+                    entryId={entryId}
+                    translatedTitle={bilingual?.title}
+                  />
                   <EntryInfo entryId={entryId} />
                 </>
               )}
             </ItemPressable>
             <View className="px-5">
-              <EntryAISummary entryId={entryId} />
+              {isSelfhostQA ? (
+                <SelfhostAI entryId={entryId} onTranslation={setBilingual} />
+              ) : (
+                <EntryAISummary entryId={entryId} />
+              )}
             </View>
             {entry && (
               <View className="mt-3 w-full px-5">
-                <EntryContentWebViewWithContext entryId={entryId} />
+                <EntryContentWebViewWithContext entryId={entryId} bilingualHtml={bilingual?.html} />
               </View>
             )}
             {viewType === FeedViewType.SocialMedia && (
@@ -255,7 +267,13 @@ const EntryReader = ({
     </EntryContentContext>
   )
 }
-const EntryContentWebViewWithContext = ({ entryId }: { entryId: string }) => {
+const EntryContentWebViewWithContext = ({
+  entryId,
+  bilingualHtml,
+}: {
+  entryId: string
+  bilingualHtml?: string
+}) => {
   const { showReadabilityAtom, showAITranslationAtom, showSourceContentAtom } =
     useEntryContentContext()
   const showReadabilityOnce = useAtomValue(showReadabilityAtom)
@@ -268,7 +286,8 @@ const EntryContentWebViewWithContext = ({ entryId }: { entryId: string }) => {
   // on its own unless turned off
   const hasFreeTranslationTrial = useHasFreeTranslationTrial()
   const freeTranslationTrialOn = useFreeTranslationTrialOn()
-  const showTranslation = translationSetting || showTranslationOnce || freeTranslationTrialOn
+  const showTranslation =
+    !isSelfhostQA && (translationSetting || showTranslationOnce || freeTranslationTrialOn)
   const translationPrefetchEnabled =
     showTranslation &&
     (userRole == null ||
@@ -335,6 +354,7 @@ const EntryContentWebViewWithContext = ({ entryId }: { entryId: string }) => {
       entryId={entryId}
       showReadability={showReadabilityOnce}
       showTranslation={showTranslation}
+      bilingualHtml={bilingualHtml}
       // A retry of a failed request keeps its error until it settles, so it counts as pending
       isContentPending={showReadabilityOnce ? readabilityQuery.isFetching : isPending || isFetching}
       onRetry={retryContent}
@@ -347,11 +367,12 @@ const EntryInfo = ({ entryId }: { entryId: string }) => {
     publishedAt: state.publishedAt,
     feedId: state.feedId,
   }))
-  const isLoggedIn = useIsLoggedIn()
+  const showHistory = useIsLoggedIn() && !isSelfhostQA
   const feed = useFeedById(entry?.feedId)
   const feedTitle = usePreferredFeedTitle(entry?.feedId)
   const secondaryLabelColor = useColor("secondaryLabel")
-  const readCount = useEntryReadHistory(entryId, 20, isLoggedIn)?.entryReadHistories?.readCount ?? 0
+  const readCount =
+    useEntryReadHistory(entryId, 20, showHistory)?.entryReadHistories?.readCount ?? 0
   const hideRecentReader = useUISettingKey("hideRecentReader")
   if (!entry) return null
   const { publishedAt } = entry
@@ -372,7 +393,7 @@ const EntryInfo = ({ entryId }: { entryId: string }) => {
           className="text-xs leading-tight text-secondary-label"
         />
       </View>
-      {isLoggedIn && !hideRecentReader && (
+      {showHistory && !hideRecentReader && (
         <View className="flex flex-row items-center gap-1">
           <Eye2CuteReIcon width={16} height={16} color={secondaryLabelColor} />
           <Text className="text-xs leading-tight text-secondary-label">{readCount}</Text>

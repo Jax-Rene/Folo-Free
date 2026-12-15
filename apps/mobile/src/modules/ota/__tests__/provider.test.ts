@@ -16,6 +16,8 @@ vi.mock("expo-updates", () => ({
   },
 }))
 
+vi.mock("@/src/lib/selfhost-qa", () => ({ selfhostQAOrigin: null }))
+
 vi.mock("@/src/lib/proxy-env", () => ({
   proxyEnv: { OTA_URL: "https://ota.folo.is" },
 }))
