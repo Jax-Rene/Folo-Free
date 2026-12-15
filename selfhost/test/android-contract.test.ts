@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:https"
 import { tmpdir } from "node:os"
@@ -70,7 +70,13 @@ for (const nativeReader of [false, true]) {
     const addr = app.address()
     assert(addr && typeof addr === "object")
     const base = `https://127.0.0.1:${addr.port}`
-    const readerApp = createApp(store, { password, email, nativeReader, origin: base })
+    const readerApp = createApp(store, {
+      password,
+      email,
+      nativeReader,
+      origin: base,
+      androidUpdateDir: dir,
+    })
     app.on("request", (req, res) => readerApp.emit("request", req, res))
     await store.subscribe({ url, title: "Fixture", category: "" })
 
@@ -132,6 +138,54 @@ for (const nativeReader of [false, true]) {
         headers: { ...headers, cookie, ...(cookie === qaCookie ? qa : { origin: base }) },
         body: body ? JSON.stringify(body) : undefined,
       })
+    const update = "/local/android-update"
+    const download = `${update}.apk`
+    for (const path of [update, download]) {
+      assert.equal((await fetch(base + path, { headers: qa })).status, nativeReader ? 401 : 403)
+      assert.equal((await request(reader, path)).status, 404)
+    }
+    if (nativeReader) {
+      assert.deepEqual(await (await request(writer, update)).json(), { release: null })
+      const bytes = Buffer.from("isolated release fixture")
+      const sha256 = createHash("sha256").update(bytes).digest("hex")
+      const manifest = join(dir, "latest.json")
+      const release = {
+        versionCode: 4,
+        versionName: "0.6.7",
+        packageName: "dev.jaxrene.folo.selfhost.reader",
+        sha256,
+        size: bytes.length,
+      }
+      const publish = (fields = {}) =>
+        writeFileSync(manifest, JSON.stringify({ ...release, ...fields }))
+      for (const fields of [
+        { sha256: "../key.pem" },
+        { versionCode: 1.5 },
+        { versionName: "test" },
+        { size: -1 },
+        { packageName: "other" },
+      ]) {
+        publish(fields)
+        assert.equal((await request(writer, update)).status, 503)
+      }
+      publish({ ignored: "not published" })
+      assert.deepEqual(await (await request(writer, update)).json(), { release })
+      const url = `${download}?sha256=${sha256}`
+      assert.equal((await request(writer, download)).status, 404)
+      assert.equal((await request(writer, `${download}?sha256=../key.pem`)).status, 404)
+      assert.equal((await request(reader, url)).status, 404)
+      const apk = join(dir, `${sha256}.apk`)
+      writeFileSync(apk, bytes.subarray(1))
+      assert.equal((await request(writer, url)).status, 503)
+      writeFileSync(apk, bytes)
+      const response = await request(writer, url)
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get("cache-control"), "private, no-store")
+      assert.equal(response.headers.get("content-length"), String(bytes.length))
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
+      publish({ sha256: "a".repeat(64) })
+      assert.equal((await request(writer, url)).status, 404)
+    }
     const unread = async () =>
       (await (await request(reader, "/entries", "POST", { read: false })).json()).data
     const subscriptions = await request(writer, "/subscriptions")

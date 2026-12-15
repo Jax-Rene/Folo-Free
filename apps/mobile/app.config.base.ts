@@ -239,7 +239,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 
   if (selfhost) {
     result.name = "Folo Free"
-    result.version = "0.6.6"
+    result.version = "0.6.7"
     result.slug = "folo-selfhost-qa"
     result.scheme = "folo-selfhost-qa"
     result.platforms = ["android"]
@@ -249,7 +249,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     result.android = {
       ...result.android,
       package: "dev.jaxrene.folo.selfhost.reader",
-      versionCode: 3,
+      versionCode: 4,
+      permissions: [
+        ...(result.android?.permissions ?? []),
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
+      ],
       allowBackup: false,
       googleServicesFile: undefined,
     }

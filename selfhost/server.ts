@@ -6,6 +6,7 @@ import { createServer } from "node:http"
 import { extname, resolve, sep } from "pathe"
 
 import { createAI } from "./ai.ts"
+import { androidUpdate, sendAndroidUpdate } from "./android-update.ts"
 import type { Outline } from "./feeds.ts"
 import { escapeXml, exportOpml, hash, parseOpml, Problem } from "./feeds.ts"
 import type { Query } from "./store.ts"
@@ -79,6 +80,7 @@ type Config = {
   password: string
   email?: string
   nativeReader?: boolean
+  androidUpdateDir?: string
   origin?: string
   key?: string
   model?: string
@@ -110,6 +112,8 @@ export function createApp(store: Store, config: Config) {
     "GET /ai/summary",
     "POST /ai/translation",
     "GET /local/ai-languages",
+    "GET /local/android-update",
+    "GET /local/android-update.apk",
     "PATCH /local/ai-languages",
     "GET /reads",
     "GET /reads/total-count",
@@ -246,6 +250,12 @@ export function createApp(store: Store, config: Config) {
     }
     const html = method === "GET" && req.headers.accept?.includes("text/html")
     if (!signedIn) return html ? redirect("/login") : json({ message: "Sign in required" }, 401)
+    if (route === "GET /local/android-update" || route === "GET /local/android-update.apk") {
+      if (!native) throw new Problem(404, "Not found")
+      if (path.endsWith(".apk"))
+        return sendAndroidUpdate(res, config.androidUpdateDir, params.sha256)
+      return json({ release: await androidUpdate(config.androidUpdateDir) })
+    }
     if (route === "GET /local/mobile.css" || route === "GET /local/mobile.js")
       return file(res, local, path.slice(6))
     if (route === "GET /manage") return file(res, local, "/manage.html")
@@ -544,6 +554,7 @@ if (import.meta.main) {
     origin: env.FOLO_ORIGIN,
     email: env.FOLO_READER_EMAIL,
     nativeReader: env.FOLO_NATIVE_READER === "1",
+    androidUpdateDir: env.FOLO_ANDROID_UPDATE_DIR,
     key: env.DEEPSEEK_API_KEY,
     model: env.DEEPSEEK_MODEL,
   })

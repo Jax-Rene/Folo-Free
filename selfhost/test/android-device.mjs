@@ -37,6 +37,7 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
     "POST /entries/stream",
     "GET /ai/summary",
     "GET /local/ai-languages",
+    "GET /local/android-update",
     "PATCH /local/ai-languages",
     "POST /ai/translation",
     "POST /reads",
@@ -71,6 +72,7 @@ export async function exerciseDevice({ server, origin, crt, password, page }) {
   }
   assert.ok(session && loaded && marked && signedOut, "Missing Android reader requests")
   assert.ok(observed.has("GET /ai/summary 200"), "Missing successful Android summary request")
+  assert.ok(observed.has("GET /local/android-update 200"), "Missing authenticated update check")
   for (const route of [
     "GET /local/ai-languages",
     "PATCH /local/ai-languages",
