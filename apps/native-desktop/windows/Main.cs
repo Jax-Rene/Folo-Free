@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 sealed class MainWindow : Window
 {
@@ -20,10 +21,26 @@ sealed class MainWindow : Window
         Padding = new Thickness(32), BorderThickness = new Thickness(0), FontSize = 18,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly TextBlock status = new() { Foreground = Brushes.OrangeRed };
+    readonly DesktopUpdates updates = new();
+    readonly TextBlock updateStatus = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMinutes(15) };
 
     [STAThread]
     static void Main()
     {
+        if (Environment.GetCommandLineArgs() is [_, "--finish-update", var pid])
+        {
+            Environment.ExitCode = DesktopUpdates.Finish(pid);
+            return;
+        }
+#if UPDATE_FIXTURE
+        if (Environment.GetCommandLineArgs() is [_, "--exercise-update", var root])
+        {
+            try { UpdateFixture.Run(root).GetAwaiter().GetResult(); }
+            catch { Environment.ExitCode = 1; }
+            return;
+        }
+#endif
 #if DEBUG
         if (Environment.GetCommandLineArgs().Length == 2 && Environment.GetCommandLineArgs()[1] == "--fixture")
         {
@@ -53,6 +70,8 @@ sealed class MainWindow : Window
 
     void Reset()
     {
+        updates.Cancel();
+        updateStatus.Text = "";
         list.Items.Clear();
         article.Clear();
         library.Visibility = Visibility.Collapsed;
@@ -64,9 +83,59 @@ sealed class MainWindow : Window
         library.Visibility = Visibility.Visible;
         login.Visibility = Visibility.Collapsed;
         var rows = await client.List();
+        _ = CheckUpdate(false);
         list.Items.Clear();
         foreach (var row in rows) list.Items.Add(row);
         if (rows.Length == 0) article.Text = "暂无文章";
+    }
+
+    async Task CheckUpdate(bool manual)
+    {
+        if (!updates.Available || library.Visibility != Visibility.Visible) return;
+        if (manual) updateStatus.Text = "正在检查更新…";
+        var message = await updates.Check(() => client.UpdateSession, manual);
+        if (message != null && library.Visibility == Visibility.Visible) updateStatus.Text = message;
+        if (manual && !updates.Enabled && updates.HasUpdate)
+        {
+            if (MessageBox.Show(this, "更新包已验证，现在退出并更新吗？", "Folo Free",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes) Close();
+            else { updates.Cancel(); updateStatus.Text = ""; }
+        }
+    }
+
+    void AddUpdates(Panel bar)
+    {
+        if (!updates.Available) return;
+        var enabled = new CheckBox { Content = "自动更新", IsChecked = updates.Enabled,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8,0,12,0) };
+        var check = new Button { Content = "检查更新", Padding = new Thickness(12,6,12,6),
+            Margin = new Thickness(0,8,12,8) };
+        check.Click += async (_, _) => {
+            check.IsEnabled = false;
+            try { await CheckUpdate(true); }
+            finally { check.IsEnabled = true; }
+        };
+        enabled.Click += async (_, _) => {
+            try
+            {
+                updates.Enable(enabled.IsChecked == true);
+                updateStatus.Text = "";
+                if (updates.Enabled) await CheckUpdate(false);
+            }
+            catch
+            {
+                enabled.IsChecked = updates.Enabled;
+                updateStatus.Text = "无法保存更新设置";
+            }
+        };
+        bar.Children.Add(enabled);
+        bar.Children.Add(check);
+        bar.Children.Add(updateStatus);
+        updateStatus.Text = updates.PreviousResult() ?? "";
+        timer.Tick += async (_, _) => await CheckUpdate(false);
+        timer.Start();
+        Activated += async (_, _) => await CheckUpdate(false);
+        Closed += (_, _) => { timer.Stop(); updates.OnExit(); };
     }
 
     Button ActionButton(string label, Func<Task> action)
@@ -91,8 +160,12 @@ sealed class MainWindow : Window
         pages.Children.Add(login);
         pages.Children.Add(library);
         login.Children.Add(new TextBlock { Text = "Folo Free", FontSize = 32, FontWeight = FontWeights.Bold });
-        login.Children.Add(new Label { Content = "HTTPS 服务地址" });
-        login.Children.Add(address);
+        if (updates.Site is string site) address.Text = site;
+        else
+        {
+            login.Children.Add(new Label { Content = "HTTPS 服务地址" });
+            login.Children.Add(address);
+        }
         login.Children.Add(new Label { Content = "阅读密码" });
         login.Children.Add(password);
         var submit = ActionButton("登录", async () => {
@@ -105,9 +178,10 @@ sealed class MainWindow : Window
         login.Children.Add(submit);
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
         bar.Children.Add(ActionButton("刷新", Refresh));
-        bar.Children.Add(ActionButton("退出", async () => {
+        bar.Children.Add(ActionButton("退出登录", async () => {
             try { await client.Logout(); } finally { Reset(); }
         }));
+        AddUpdates(bar);
         DockPanel.SetDock(bar, Dock.Top);
         library.Children.Add(bar);
         library.Children.Add(list);
@@ -122,7 +196,10 @@ sealed class MainWindow : Window
             });
         };
         Loaded += async (_, _) => await Run(async () => {
-            if (await client.Restore()) { address.Text = client.Origin; await Refresh(); }
+            if (await client.Restore()) {
+                if (updates.Site == null) address.Text = client.Origin;
+                await Refresh();
+            }
         });
     }
 }

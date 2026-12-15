@@ -13,14 +13,17 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Folo Free QA</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 PLIST
+if [[ -n "${FOLO_DESKTOP_PUBLIC_KEY:-}" ]]; then
+  plutil -insert FoloUpdatePublicKey -string "$FOLO_DESKTOP_PUBLIC_KEY" "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 for arch in arm64 x86_64; do
-  xcrun swiftc -O -warnings-as-errors -enable-bare-slash-regex -target "$arch-apple-macos14" Reader.swift App.swift -o "$out/$arch"
+  xcrun swiftc -O -warnings-as-errors -enable-bare-slash-regex -target "$arch-apple-macos14" Reader.swift DesktopRelease.swift DesktopUpdates.swift App.swift -o "$out/$arch"
 done
 xcrun lipo -create "$out/arm64" "$out/x86_64" -output "$app/Contents/MacOS/FoloQA"
 xcrun lipo "$app/Contents/MacOS/FoloQA" -verify_arch arm64 x86_64

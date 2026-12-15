@@ -86,9 +86,10 @@ jobs:
           persist-credentials: false
       - working-directory: apps/selfhost-mac
         run: |
-          swiftc -swift-version 6 -warnings-as-errors -typecheck Reader.swift main.swift
+          updates=(../native-desktop/macos/Desktop{Release,Updates}.swift)
+          swiftc -swift-version 6 -warnings-as-errors -typecheck "${updates[@]}" Reader.swift main.swift
           sh -n build.sh
-          swiftc -swift-version 6 -warnings-as-errors -D TESTING Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
+          swiftc -swift-version 6 -warnings-as-errors -D TESTING "${updates[@]}" Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
           "$RUNNER_TEMP/test-reader" --check-sites
           ./build.sh --public "$RUNNER_TEMP/dist"
           app="$RUNNER_TEMP/dist/Folo Free.app"

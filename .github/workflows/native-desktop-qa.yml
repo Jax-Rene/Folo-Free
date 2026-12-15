@@ -4,6 +4,7 @@ on:
     branches: [qa/android-native, feat/self-host, main]
     paths:
       - apps/native-desktop/**
+      - apps/selfhost-mac/**
       - selfhost/**
       - .github/workflows/native-desktop-qa.yml
   workflow_dispatch:
@@ -48,6 +49,7 @@ jobs:
           export PATH="$(brew --prefix openssl@3)/bin:$PATH"
           xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,Fixture}.swift -o "$RUNNER_TEMP/fixture"
           node selfhost/test/native-desktop.mjs "$RUNNER_TEMP/fixture"
+          bash apps/native-desktop/tests/mac.sh
           bash apps/native-desktop/macos/build.sh "$PWD/out"
           ditto -x -k out/FoloQA-macos.zip "$RUNNER_TEMP/smoke"
           app="$RUNNER_TEMP/smoke/Folo Free QA.app"
@@ -67,6 +69,10 @@ jobs:
           dotnet build apps/native-desktop/windows -c Debug -warnaserror
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node selfhost/test/native-desktop.mjs apps/native-desktop/windows/bin/Debug/net10.0-windows/FoloQA.exe
+      - name: Verify signed exit update and Windows relaunch
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./apps/native-desktop/tests/windows.ps1
       - name: Build standalone Windows application
         if: runner.os == 'Windows'
         run: |

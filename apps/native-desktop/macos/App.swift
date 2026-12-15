@@ -2,14 +2,28 @@ import SwiftUI
 
 @main
 struct FoloDesktop: App {
+  @StateObject private var updates = DesktopUpdates()
+
   var body: some Scene {
     Window("Folo Free QA", id: "reader") {
-      LibraryView().frame(minWidth: 800, minHeight: 520).tint(.orange)
+      LibraryView(updates: updates).frame(minWidth: 800, minHeight: 520).tint(.orange)
+    }
+    .commands {
+      CommandGroup(after: .appInfo) {
+        if updates.app != nil {
+          Button(DesktopUpdates.manualTitle) { updates.manual() }
+          Toggle(
+            DesktopUpdates.autoTitle,
+            isOn: Binding(
+              get: { updates.enabled }, set: { updates.setEnabled($0) }))
+        }
+      }
     }
   }
 }
 
 struct LibraryView: View {
+  @ObservedObject var updates: DesktopUpdates
   @State private var client = Reader(transport: Transport(), service: "dev.jaxrene.folo.desktop.qa")
   @State private var address = ""
   @State private var password = ""
@@ -21,6 +35,7 @@ struct LibraryView: View {
   @State private var article = ""
 
   private func reset() {
+    updates.cancel()
     rows = []
     title = ""
     article = ""
@@ -99,17 +114,21 @@ struct LibraryView: View {
               try await client.login(address, secret)
               signedIn = true
               rows = try await client.list()
+              updates.resume()
             }
           }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             .disabled(address.isEmpty || password.isEmpty)
         }.textFieldStyle(.roundedBorder).controlSize(.large).frame(width: 320)
       }
     }.disabled(busy).onAppear {
+      updates.source = { [weak client] in client?.updateSource }
+      if updates.app != nil { updates.showInstallIssueIfNeeded() }
       run {
         if try await client.restore() {
           address = client.origin
           signedIn = true
           rows = try await client.list()
+          updates.resume()
         }
       }
     }

@@ -1,5 +1,7 @@
 # Native desktop QA
 
+See [signed desktop updates](UPDATES.md) for the optional automatic updater, deployment and replacement tests.
+
 SwiftUI (macOS 14+, Intel and Apple Silicon) and WPF (.NET 10, Windows x64)
 clients for the self-hosted reader. These are separate from the existing web,
 Electron and Android clients. Use a disposable HTTPS service and its reader

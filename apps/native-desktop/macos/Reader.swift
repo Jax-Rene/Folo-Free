@@ -49,6 +49,12 @@ final class Reader {
   private let service: String
   private var cookie = ""
   private(set) var origin = ""
+  #if !FIXTURE
+    var updateSource: DesktopSource? {
+      guard let address = URL(string: origin) else { return nil }
+      return DesktopSource(address, cookie: cookie)
+    }
+  #endif
   init(transport: Transport, service: String) {
     self.service = service
     let config = URLSessionConfiguration.ephemeral

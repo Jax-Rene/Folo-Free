@@ -42,7 +42,13 @@ final class Reader: NSObject, NSApplicationDelegate, NSToolbarDelegate, WKNaviga
   private let toolbar = NSToolbar(identifier: "Reader")
   private var retryURL: URL?
   private var signingIn = false
-  private let loginTool = Bundle.main.url(forResource: "Login", withExtension: "sh")
+  private let updates = DesktopUpdates()
+  private var loginTool: URL? {
+    if let app = updates.app {
+      return DesktopProfile.load(app)?.loginTool(app, site: site.home)
+    }
+    return Bundle.main.url(forResource: "Login", withExtension: "sh")
+  }
   private let homeTitle = label("阅读器", "Reader", "リーダー")
   private let manageTitle = label("订阅管理", "Subscriptions", "購読管理")
   private let loginTitle = label("快捷登录", "Quick Sign In", "クイックログイン")
@@ -60,6 +66,19 @@ final class Reader: NSObject, NSApplicationDelegate, NSToolbarDelegate, WKNaviga
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    updates.source = { [weak self] in
+      guard let self, !self.onLoginPage, let host = self.site.home.host,
+        let page = self.web.url, self.site.contains(page)
+      else { return nil }
+      let cookies = await self.web.configuration.websiteDataStore.httpCookieStore.allCookies()
+      guard
+        let session = cookies.first(where: {
+          $0.name == "ff_session" && $0.domain.lowercased() == host.lowercased()
+            && $0.path == "/" && $0.isHTTPOnly && $0.isSecure
+        })
+      else { return nil }
+      return DesktopSource(self.site.home, cookie: "ff_session=" + session.value)
+    }
     buildMenu()
     window.title = "Folo Free"
     window.isReleasedWhenClosed = false
@@ -77,6 +96,7 @@ final class Reader: NSObject, NSApplicationDelegate, NSToolbarDelegate, WKNaviga
     window.makeFirstResponder(web)
     show()
     home()
+    if updates.app != nil { updates.showInstallIssueIfNeeded() }
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
@@ -126,6 +146,14 @@ final class Reader: NSObject, NSApplicationDelegate, NSToolbarDelegate, WKNaviga
     add(
       app, label("关于 Folo Free", "About Folo Free", "Folo Free について"), "",
       #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+    if updates.app != nil {
+      add(app, DesktopUpdates.manualTitle, "", #selector(DesktopUpdates.manual), updates)
+      let toggle = app.addItem(
+        withTitle: DesktopUpdates.autoTitle, action: #selector(DesktopUpdates.toggle(_:)),
+        keyEquivalent: "")
+      toggle.target = updates
+      toggle.state = updates.enabled ? .on : .off
+    }
     app.addItem(.separator())
     add(
       app, label("隐藏 Folo Free", "Hide Folo Free", "Folo Free を隠す"), "h",
@@ -205,6 +233,7 @@ final class Reader: NSObject, NSApplicationDelegate, NSToolbarDelegate, WKNaviga
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     retryURL = nil
+    if onLoginPage { updates.cancel() } else { updates.resume() }
     let id = NSToolbarItem.Identifier("login")
     if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == id }) {
       if !onLoginPage { toolbar.removeItem(at: index) }

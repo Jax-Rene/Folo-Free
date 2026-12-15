@@ -24,6 +24,7 @@ sealed class Reader
     readonly string file;
     string cookie = "";
     public string Origin { get; private set; } = "";
+    public Session? UpdateSession => cookie == "" ? null : new Session(Origin, cookie);
 
     public Reader(string file, HttpClientHandler handler)
     {
