@@ -238,16 +238,29 @@ def choose_language(action, option):
         button = select(nodes, "reader-" + action)
         if button is None:
             return None
-        # The native Android menu can replace the trigger's test ID with
-        # its selected language. Locate the adjacent control in the same row.
+        # Android's picker exposes the selected language next to each button.
         _, top, right, bottom = bounds(button)
         return min((n for n in nodes if label(n) == "english"
                     and bounds(n)[0] >= right and top <= bounds(n)[1] < bottom),
                    key=lambda n: bounds(n)[0], default=None)
 
+    def find_option(nodes):
+        target = next((n for n in nodes if label(n) == option), None)
+        if target is not None:
+            return target
+        # With three-button navigation the bottom sheet fits only four rows.
+        # Swipe inside the list, not on the reader behind it.
+        if any(label(n) == "select an option" for n in nodes):
+            menu = next((n for n in nodes if n.get("class") == "android.widget.ScrollView"), None)
+            if menu is not None:
+                left, top, right, bottom = bounds(menu)
+                x = str((left + right) // 2)
+                inset = (bottom - top) // 4
+                adb("input", "swipe", x, str(bottom - inset), x, str(top + inset), "500")
+        return None
+
     tap(wait(action + " language", trigger))
-    tap(wait(action + " language option", lambda nodes: next(
-        (n for n in nodes if option in label(n)), None)))
+    tap(wait(action + " language option", find_option))
     wait(action + " selected", lambda nodes: article_text(nodes, option)
          if select(nodes, "reader-" + action) is not None else None)
 
