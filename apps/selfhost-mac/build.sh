@@ -4,6 +4,10 @@ set -eu
 : "${1:?Usage: build.sh https://reader.example.com|--public /path/to/output [login-helper.sh]}"
 : "${2:?Missing output directory}"
 case "$1" in --public) test "$#" -eq 2 || exit 1;; https://*) ;; *) echo 'Use an HTTPS origin.' >&2; exit 1;; esac
+if test -n "${FOLO_DESKTOP_PUBLIC_KEY:-}" && test "$1" != --public; then
+    echo 'Use --public and a separate signed site profile for updatable builds.' >&2
+    exit 1
+fi
 src=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$2"
 dest=$(cd "$2" && pwd -P)
@@ -19,6 +23,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cache=${SWIFT_MODULE_CACHE_PATH:-"$stage/cache"}
 for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 6 -O -warnings-as-errors -module-cache-path "$cache" -target "$arch-apple-macosx14.0" \
+        "$src/../native-desktop/macos/DesktopRelease.swift" "$src/../native-desktop/macos/DesktopUpdates.swift" \
         "$src/Reader.swift" "$src/main.swift" -o "$stage/$arch"
 done
 xcrun lipo -create "$stage/arm64" "$stage/x86_64" -output "$contents/MacOS/FoloFree"
@@ -35,8 +40,9 @@ setvalue CFBundleDisplayName 'Folo Free'
 setvalue CFBundleIdentifier io.github.folo-free.reader
 setvalue CFBundleIconFile Folo
 setvalue CFBundlePackageType APPL
-setvalue CFBundleShortVersionString 1.0.1
-setvalue CFBundleVersion 2
+setvalue CFBundleShortVersionString 1.0.2
+setvalue CFBundleVersion 3
+if test -n "${FOLO_DESKTOP_PUBLIC_KEY:-}"; then setvalue FoloUpdatePublicKey "$FOLO_DESKTOP_PUBLIC_KEY"; fi
 setvalue LSMinimumSystemVersion 14.0
 setvalue NSPrincipalClass NSApplication
 if test "$1" != --public; then setvalue ReaderOrigin "$1"; fi

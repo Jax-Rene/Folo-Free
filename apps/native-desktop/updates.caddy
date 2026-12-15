@@ -1,0 +1,20 @@
+# Import within the HTTPS site, passing the private reader upstream and release root.
+@desktopUpdates {
+    method GET HEAD
+    path_regexp readerRelease ^/local/desktop-updates/(macos-reader|macos-qa|windows-x64)/(latest[.]json|[0-9a-f]{64}[.](zip|exe))$
+}
+route @desktopUpdates {
+    forward_auth {args[0]} {
+        uri /better-auth/get-session
+        header_up Accept application/json
+        header_up -X-Folo-Native
+        header_up -Expo-Origin
+    }
+    header {
+        Cache-Control "private, no-store"
+        X-Content-Type-Options nosniff
+    }
+    uri strip_prefix /local/desktop-updates
+    root * {args[1]}
+    file_server
+}

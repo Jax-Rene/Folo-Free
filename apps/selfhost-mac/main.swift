@@ -6,6 +6,9 @@ func chooseSite() -> Site? {
   if let address = Bundle.main.object(forInfoDictionaryKey: "ReaderOrigin") as? String {
     return Site(address)
   }
+  if let profile = DesktopProfile.load(UpdateIdentity()) {
+    return Site(profile.origin)
+  }
   let defaults = UserDefaults.standard
   let saved = defaults.string(forKey: "ServerURL") ?? ""
   if !NSEvent.modifierFlags.contains(.option), let site = Site(saved) { return site }
