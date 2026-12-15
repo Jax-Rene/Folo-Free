@@ -23,11 +23,24 @@ def adb(*args, stdin="", timeout=20):
 
 
 def screen():
+    # A WebView update can detach a node while Android's hierarchy dumper
+    # walks its children. Retry only this read, never a tap or form submission.
+    for attempt in range(3):
+        try:
+            return visible_nodes()
+        except (RuntimeError, subprocess.TimeoutExpired, ET.ParseError):
+            if attempt == 2:
+                raise RuntimeError("Could not read Android screen after 3 attempts") from None
+            print("Retrying Android screen read", flush=True)
+            time.sleep(0.5)
+
+
+def visible_nodes():
     # Stream the hierarchy into memory. Never save or log an input field.
     xml = adb("-tt", "uiautomator", "dump", "/dev/tty")
     start, end = xml.find("<hierarchy"), xml.find("</hierarchy>")
-    if start < 0 or end < 0:
-        return []
+    if start < 0 or end < start:
+        raise RuntimeError("Incomplete Android hierarchy")
     hierarchy = ET.fromstring(xml[start:end + len("</hierarchy>")])
     # Android may expose the prior screen or a clipped settings row with
     # zero-size bounds during a transition. Wait for actual controls instead.
@@ -325,8 +338,9 @@ def main():
         print("PASS Android article rendered", flush=True)
         bilingual_reading()
         adb("input", "keyevent", "BACK")
-    except RuntimeError:
+    except RuntimeError as error:
         render_failed = True
+        print("Reader check failed", str(error), flush=True)
         reader_diagnostics(pid)
         launch()
     time.sleep(1)
