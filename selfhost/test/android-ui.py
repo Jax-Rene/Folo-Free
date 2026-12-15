@@ -233,11 +233,8 @@ def article_text(nodes, text):
     return None
 
 
-def language_menu(action):
+def choose_language(action, option):
     def trigger(nodes):
-        by_id = select(nodes, "reader-" + action + "-language")
-        if by_id is not None:
-            return by_id
         button = select(nodes, "reader-" + action)
         if button is None:
             return None
@@ -248,7 +245,11 @@ def language_menu(action):
                     and bounds(n)[0] >= right and top <= bounds(n)[1] < bottom),
                    key=lambda n: bounds(n)[0], default=None)
 
-    return wait(action + " language", trigger)
+    tap(wait(action + " language", trigger))
+    tap(wait(action + " language option", lambda nodes: next(
+        (n for n in nodes if option in label(n)), None)))
+    wait(action + " selected", lambda nodes: article_text(nodes, option)
+         if select(nodes, "reader-" + action) is not None else None)
 
 
 def fixture_body(nodes, translated=True):
@@ -274,25 +275,24 @@ def fixture_body(nodes, translated=True):
 
 
 def bilingual_reading():
-    tap(language_menu("translation"))
-    tap(wait("Chinese option", lambda nodes: article_text(nodes, "简体中文")))
-    wait("saved language", lambda nodes: article_text(nodes, "简体中文")
-         if select(nodes, "reader-translation") is not None else None)
+    # Set both preferences before inserting a second title shifts the controls.
+    choose_language("summary", "日本語")
+    summary = "isolated fixture summary ja"
+    wait("Japanese summary", lambda nodes: article_text(nodes, summary))
+    print("PASS Android summary language changed", flush=True)
+    choose_language("translation", "简体中文")
     tap(element("reader-translation"))
     wait("translated title", lambda nodes: article_text(nodes, "translated heading zh-cn"))
-    wait("bilingual paragraphs", fixture_body)
+    wait("independent languages", lambda nodes: fixture_body(nodes)
+         if article_text(nodes, summary) is not None else None)
     print("PASS Android language selection and bilingual title and paragraph", flush=True)
     tap(element("reader-translation"))
     wait("original text", lambda nodes: fixture_body(nodes, translated=False))
-    wait("independent summary", lambda nodes: article_text(nodes, "isolated fixture summary"))
+    wait("independent summary", lambda nodes: article_text(nodes, summary))
     print("PASS Android original restored with summary intact", flush=True)
     tap(element("reader-translation"))
     wait("cached translation", fixture_body)
-    tap(language_menu("summary"))
-    tap(wait("Japanese option", lambda nodes: article_text(nodes, "日本語")))
-    wait("independent languages", lambda nodes: fixture_body(nodes)
-         if article_text(nodes, "isolated fixture summary ja") is not None else None)
-    print("PASS Android changed summary language while keeping the translation", flush=True)
+    print("PASS Android bilingual text restored from cache", flush=True)
 
 
 def confirm(nodes):
