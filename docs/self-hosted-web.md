@@ -7,7 +7,7 @@
 在 [GitHub Releases](https://github.com/Jax-Rene/Folo-Free/releases/latest) 下载同一版本的文件。
 
 - Android 8 及以上安装 `Folo-Free-Android.apk`。首次启动填写自己的 HTTPS 根地址，连接失败时长按重试按钮可更换地址。
-- macOS 14 及以上解压 `Folo-Free-macOS.zip`。支持 Apple 芯片和 Intel。应用使用本地签名，未经 Apple 公证。按住 Option 启动可更换地址。公开包不含私人登录脚本。
+- macOS 14 及以上解压 `Folo-Free-macOS.zip`，得到纯 SwiftUI 原生客户端 `Folo Free.app`（支持 Apple 芯片和 Intel，零 WebKit，支持正文边缘拖拽调宽、AI 摘要与双语翻译）。应用使用本地签名，未经 Apple 公证。旧版 WebKit 壳保留在 `apps/selfhost-mac/` 作为备用。
 - 服务端将 `Folo-Free-Server.tar.gz` 解压到独立目录，进入目录后执行 `sh selfhost/up.sh`。需要 Docker Compose v2 和 OpenSSL，Web 已预编译。升级前备份数据库，沿用原来的 Compose 项目名、配置和数据卷。
 - 在下载目录执行 `shasum -a 256 -c SHA256SUMS` 验证服务端和 macOS 文件，执行 `shasum -a 256 -c Folo-Free-Android.apk.sha256` 验证 APK。
 
