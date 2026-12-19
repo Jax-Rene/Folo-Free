@@ -1,6 +1,8 @@
 {
   "local_ai_error": "Request failed. Check your model and connection.",
-  "local_ai_setup": "Set DEEPSEEK_API_KEY on your server and restart.",
+  "local_ai_provider": "AI provider",
+  "local_ai_setup": "Set GEMINI_API_KEY or DEEPSEEK_API_KEY on your server and restart.",
+  "local_ai_unconfigured": "Not configured",
   "local_cached": "Cached",
   "local_manage": "Manage",
   "local_summary": "Summarize",

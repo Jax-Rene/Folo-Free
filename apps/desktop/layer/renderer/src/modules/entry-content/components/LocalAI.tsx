@@ -4,10 +4,17 @@ import { useTranslation } from "react-i18next"
 import { useActionLanguage } from "~/atoms/settings/general"
 
 type Action = "summary" | "translation"
-type Settings = { languages: Record<string, string>; preferences: Record<Action, string> }
+type AIProviderInfo = { id: string; label: string; model: string; configured: boolean }
+type Settings = {
+  languages: Record<string, string>
+  preferences: Record<Action, string>
+  provider?: string
+  providers?: AIProviderInfo[]
+}
+type SettingsChange = { action: Action; language: string } | { provider: string }
 export type BilingualArticle = { id: string; title: string; html: string }
 
-async function settings(change?: { action: Action; language: string }): Promise<Settings> {
+async function settings(change?: SettingsChange): Promise<Settings> {
   const response = await fetch(
     "/local/ai-languages",
     change && {
@@ -75,6 +82,19 @@ export function LocalAI({
       setBusy(undefined)
     }
   }
+  const changeProvider = async (provider: string) => {
+    setBusy("saving")
+    try {
+      const next = await settings({ provider })
+      setConfig(next)
+      clear("summary")
+      clear("translation")
+    } catch {
+      setError(t("local_language_error"))
+    } finally {
+      setBusy(undefined)
+    }
+  }
   const run = async (action: Action) => {
     if (active(action)) return clear(action)
     setError("")
@@ -87,7 +107,7 @@ export function LocalAI({
         method: "POST",
         signal: requestRef.current.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: entryId, action, language }),
+        body: JSON.stringify({ id: entryId, action, language, provider: config?.provider }),
       })
       if (response.status === 401) {
         window.location.assign("/login")
@@ -165,9 +185,37 @@ export function LocalAI({
             </div>
           )
         })}
-        <span className="ml-1 text-xs text-text-tertiary">
-          DeepSeek{cached && ` · ${t("local_cached")}`}
-        </span>
+        {config?.providers?.length ? (
+          <label
+            className="relative ml-1 flex items-center gap-1 rounded-lg bg-fill-tertiary px-2.5 py-2 text-xs text-text-secondary hover:bg-fill-secondary focus-within:ring-2"
+            title={t("local_ai_provider")}
+          >
+            {config.providers.find((item) => item.id === config.provider)?.label ||
+              config.provider ||
+              "AI"}
+            <span aria-hidden="true" className="text-[10px]">
+              ▾
+            </span>
+            <select
+              className="absolute inset-0 size-full cursor-pointer opacity-0"
+              data-testid="local-ai-provider"
+              aria-label={t("local_ai_provider")}
+              value={config.provider || ""}
+              disabled={!!busy || !config}
+              onChange={(e) => changeProvider(e.target.value)}
+            >
+              {config.providers.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                  {item.configured ? "" : ` (${t("local_ai_unconfigured")})`}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {cached && (
+          <span className="ml-1 text-xs text-text-tertiary">{t("local_cached")}</span>
+        )}
       </div>
       {error && (
         <button

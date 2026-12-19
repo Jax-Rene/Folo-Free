@@ -5,7 +5,7 @@ import { createServer } from "node:http"
 
 import { extname, resolve, sep } from "pathe"
 
-import { createAI } from "./ai.ts"
+import { createAI, isAIProvider } from "./ai.ts"
 import { androidUpdate, sendAndroidUpdate } from "./android-update.ts"
 import type { Outline } from "./feeds.ts"
 import { escapeXml, exportOpml, hash, parseOpml, Problem } from "./feeds.ts"
@@ -84,6 +84,9 @@ type Config = {
   origin?: string
   key?: string
   model?: string
+  geminiKey?: string
+  geminiModel?: string
+  provider?: string
   send?: typeof fetch
 }
 export function createApp(store: Store, config: Config) {
@@ -91,8 +94,22 @@ export function createApp(store: Store, config: Config) {
   const { db } = store
   const email = config.email || "reader@localhost.local"
   const origin = config.origin ? new URL(config.origin).origin : null
-  const model = config.model || "deepseek-flash"
-  const ai = createAI(store, config.key || "", model, config.send)
+  const ai = createAI(store, {
+    deepseek: { key: config.key, model: config.model },
+    gemini: { key: config.geminiKey, model: config.geminiModel },
+    defaultProvider: config.provider,
+    send: config.send,
+  })
+  const readAISettings = () => {
+    const row = db.prepare("SELECT payload FROM settings WHERE tab='local-ai'").get()
+    const parsed = row ? (JSON.parse(String(row.payload)) as Record<string, unknown>) : {}
+    return {
+      summary: typeof parsed.summary === "string" ? parsed.summary : "",
+      translation: typeof parsed.translation === "string" ? parsed.translation : "",
+      provider: typeof parsed.provider === "string" ? parsed.provider : "",
+    }
+  }
+  const activeProvider = () => ai.resolveProvider(readAISettings().provider)
   const sessions = new Map<string, number>()
   const nativeSessions = new Map<string, number>()
   const nativeRoutes = new Set([
@@ -343,7 +360,7 @@ export function createApp(store: Store, config: Config) {
       )
         throw new Problem(400, "Invalid reader AI request")
       // Both SDK targets use the stored article and the web reader's per-language cache.
-      const result = await ai(id, summary ? "summary" : "translation", language)
+      const result = await ai(id, summary ? "summary" : "translation", language, activeProvider())
       return data(
         "html" in result ? { title: result.title, html: localImages(result.html) } : result.text,
       )
@@ -391,13 +408,17 @@ export function createApp(store: Store, config: Config) {
         return data(null)
       case "GET /sync/state":
         throw new Problem(404, "Use full refresh")
-      case "GET /local/state":
+      case "GET /local/state": {
+        const active = ai.info(activeProvider())
         return data({
           feeds: store.feeds(),
           counts: store.counts(),
-          model,
-          configured: Boolean(config.key),
+          model: active.model,
+          configured: active.configured,
+          provider: active.id,
+          providers: ai.providers,
         })
+      }
       case "POST /local/refresh":
         return data(await store.refresh(id ? [store.feed(id)] : undefined))
       case "GET /subscriptions":
@@ -498,27 +519,49 @@ export function createApp(store: Store, config: Config) {
         return ok()
       case "GET /local/ai-languages":
       case "PATCH /local/ai-languages": {
-        const row = db.prepare("SELECT payload FROM settings WHERE tab='local-ai'").get()
-        const preferences = row ? JSON.parse(String(row.payload)) : { summary: "", translation: "" }
+        const stored = readAISettings()
         if (method === "PATCH") {
-          const { action, language } = b
-          if (
-            (action !== "summary" && action !== "translation") ||
-            typeof language !== "string" ||
-            (language !== "" && !Object.hasOwn(languages, language))
-          )
-            throw new Problem(400, "Invalid language preference")
-          preferences[action] = language
+          const hasLanguage = b.action !== undefined || b.language !== undefined
+          const hasProvider = b.provider !== undefined
+          if (!hasLanguage && !hasProvider) throw new Problem(400, "Invalid AI preference")
+          if (hasLanguage) {
+            const { action, language } = b
+            if (
+              (action !== "summary" && action !== "translation") ||
+              typeof language !== "string" ||
+              (language !== "" && !Object.hasOwn(languages, language))
+            )
+              throw new Problem(400, "Invalid language preference")
+            stored[action] = language
+          }
+          if (hasProvider) {
+            if (typeof b.provider !== "string" || !isAIProvider(b.provider))
+              throw new Problem(400, "Invalid AI provider")
+            stored.provider = b.provider
+          }
           db.prepare("INSERT OR REPLACE INTO settings VALUES(?,?,?)").run(
             "local-ai",
-            JSON.stringify(preferences),
+            JSON.stringify(stored),
             now(),
           )
         }
-        return json({ languages, preferences })
+        return json({
+          languages,
+          preferences: { summary: stored.summary, translation: stored.translation },
+          provider: ai.resolveProvider(stored.provider),
+          providers: ai.providers,
+        })
       }
       case "POST /local/ai": {
-        const result = await ai(id, str(b.action), str(b.language) || "zh-CN")
+        const requested = b.provider === undefined ? undefined : str(b.provider)
+        if (requested !== undefined && !isAIProvider(requested))
+          throw new Problem(400, "Invalid AI provider")
+        const result = await ai(
+          id,
+          str(b.action),
+          str(b.language) || "zh-CN",
+          requested ?? activeProvider(),
+        )
         return json("html" in result ? { ...result, html: localImages(result.html) } : result)
       }
       default:
@@ -557,6 +600,9 @@ if (import.meta.main) {
     androidUpdateDir: env.FOLO_ANDROID_UPDATE_DIR,
     key: env.DEEPSEEK_API_KEY,
     model: env.DEEPSEEK_MODEL,
+    geminiKey: env.GEMINI_API_KEY,
+    geminiModel: env.GEMINI_MODEL,
+    provider: env.AI_PROVIDER,
   })
   const minutes = Number(env.REFRESH_MINUTES || 30)
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440)

@@ -387,3 +387,125 @@ test("long paragraphs reassemble, malformed and incomplete responses never popul
   }
   assert.equal(store.db.prepare("SELECT count(*) n FROM ai").get()?.n, 0)
 })
+
+test("Gemini provider works alongside DeepSeek with isolated cache and user switching", async (t) => {
+  const store = new Store(":memory:", source)
+  const calls: string[] = []
+  const send: typeof fetch = async (url, options) => {
+    const target = String(url)
+    calls.push(target)
+    const body = JSON.parse(String(options?.body))
+    if (target.startsWith("https://generativelanguage.googleapis.com/")) {
+      assert.equal(
+        target,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      )
+      assert.equal(new Headers(options?.headers).get("x-goog-api-key"), "gemini-key")
+      const isTranslation = body.generationConfig?.responseMimeType === "application/json"
+      const text = isTranslation
+        ? JSON.stringify(
+            Object.fromEntries(
+              Object.entries(JSON.parse(body.contents[0].parts[0].text)).map(([k, v]) => [
+                k,
+                `G:${String(v)}`,
+              ]),
+            ),
+          )
+        : "gemini-summary"
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [{ text: "internal thought", thought: true }, { text }],
+            },
+          },
+        ],
+      })
+    }
+    assert.equal(target, "https://api.deepseek.com/chat/completions")
+    assert.equal(new Headers(options?.headers).get("authorization"), "Bearer deepseek-key")
+    return Response.json({ choices: [{ message: { content: "deepseek-summary" } }] })
+  }
+  const app = createApp(store, {
+    password,
+    key: "deepseek-key",
+    geminiKey: "gemini-key",
+    send,
+  })
+  await new Promise<void>((r) => app.listen(0, "127.0.0.1", r))
+  const addr = app.address()
+  assert(addr && typeof addr === "object")
+  const origin = `http://127.0.0.1:${addr.port}`
+  t.after(() => {
+    app.closeAllConnections()
+    app.close()
+    store.db.close()
+  })
+  let cookie = ""
+  const call = (path: string, method = "GET", b?: unknown) =>
+    fetch(origin + path, {
+      method,
+      headers: { cookie, origin, "content-type": "application/json" },
+      body: b === undefined ? undefined : JSON.stringify(b),
+    })
+  const loginRes = await call("/better-auth/sign-in/email", "POST", { password })
+  assert.equal(loginRes.status, 200)
+  cookie = loginRes.headers.get("set-cookie")!.split(";")[0]
+
+  await store.subscribe(feed)
+  const id = store.list({})[0].entries.id
+
+  // Defaults to Gemini when Gemini key is configured and AI_PROVIDER is not pinned.
+  const initialSettings = await (await call("/local/ai-languages")).json()
+  assert.equal(initialSettings.provider, "gemini")
+  assert.equal(initialSettings.providers.length, 2)
+
+  const geminiSummary = await (
+    await call("/local/ai", "POST", { id, action: "summary", language: "zh-CN" })
+  ).json()
+  assert.deepEqual(geminiSummary, { text: "gemini-summary", cached: false })
+
+  const geminiTranslation = await (
+    await call("/local/ai", "POST", { id, action: "translation", language: "zh-CN" })
+  ).json()
+  assert.equal(geminiTranslation.title, "G:First")
+
+  // Rejects unknown provider.
+  assert.equal((await call("/local/ai-languages", "PATCH", { provider: "unknown" })).status, 400)
+  assert.equal(
+    (await call("/local/ai", "POST", { id, action: "summary", provider: "unknown" })).status,
+    400,
+  )
+
+  // Switch to DeepSeek and verify separate cache + provider routing.
+  const switched = await (
+    await call("/local/ai-languages", "PATCH", { provider: "deepseek" })
+  ).json()
+  assert.equal(switched.provider, "deepseek")
+  assert.deepEqual(switched.preferences, { summary: "", translation: "" })
+
+  const deepseekSummary = await (
+    await call("/local/ai", "POST", { id, action: "summary", language: "zh-CN" })
+  ).json()
+  assert.deepEqual(deepseekSummary, { text: "deepseek-summary", cached: false })
+
+  // Switching back to Gemini hits the Gemini cache without a new API call.
+  await call("/local/ai-languages", "PATCH", { provider: "gemini" })
+  const cachedGemini = await (
+    await call("/local/ai", "POST", { id, action: "summary", language: "zh-CN" })
+  ).json()
+  assert.equal(cachedGemini.text, "gemini-summary")
+  assert.equal(cachedGemini.cached, true)
+  assert.equal(calls.length, 3)
+
+  // Gemini MAX_TOKENS or HTTP error never caches.
+  const failing = createAI(store, {
+    gemini: { key: "gemini-key", model: "gemini-2.5-flash" },
+    send: async () =>
+      Response.json({
+        candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "cut" }] } }],
+      }),
+  })
+  await assert.rejects(failing(id, "summary", "en", "gemini"))
+})
