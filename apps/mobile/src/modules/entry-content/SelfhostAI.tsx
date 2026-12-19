@@ -14,7 +14,11 @@ import { useEntryContentContext } from "./ctx"
 import { EntrySummaryContent } from "./EntryAISummary"
 
 type Action = "summary" | "translation"
-type Languages = { languages: Record<string, string>; preferences: Record<Action, string> }
+type Languages = {
+  languages: Record<string, string>
+  preferences: Record<Action, string>
+  provider?: string
+}
 export type BilingualEntry = { title: string; html: string }
 const settingsKey = ["selfhost-ai-languages"] as const
 const settingsPath = "/local/ai-languages"
@@ -56,8 +60,9 @@ export const SelfhostAI = ({
   const ready = settings.isFetchedAfterMount && !!config
   const summaryLanguage = config?.preferences.summary || fallback
   const target = config?.preferences.translation || fallback
+  const provider = config?.provider ?? ""
   const summary = useQuery({
-    queryKey: ["selfhost-summary", entryId, summaryLanguage],
+    queryKey: ["selfhost-summary", entryId, summaryLanguage, provider],
     queryFn: async ({ signal }) =>
       (
         await followClient.request<{ data: string }>("/ai/summary", {
@@ -69,7 +74,7 @@ export const SelfhostAI = ({
     retry: false,
   })
   const translation = useQuery({
-    queryKey: ["selfhost-translation", entryId, target],
+    queryKey: ["selfhost-translation", entryId, target, provider],
     queryFn: async ({ signal }) =>
       (
         await followClient.request<{ data: BilingualEntry }>("/ai/translation", {

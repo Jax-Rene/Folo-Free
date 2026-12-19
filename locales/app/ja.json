@@ -1,6 +1,8 @@
 {
   "local_ai_error": "生成できません。モデルと接続を確認してください。",
-  "local_ai_setup": "サーバーで DEEPSEEK_API_KEY を設定し、再起動してください。",
+  "local_ai_provider": "AI プロバイダー",
+  "local_ai_setup": "サーバーで GEMINI_API_KEY または DEEPSEEK_API_KEY を設定し、再起動してください。",
+  "local_ai_unconfigured": "未設定",
   "local_cached": "保存済み",
   "local_manage": "管理",
   "local_summary": "要約",

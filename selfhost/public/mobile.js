@@ -17,7 +17,11 @@ async function request(path, method = "GET", body) {
   })
   if (res.status === 401) location.replace("/login")
   if (!res.ok)
-    throw new Error(res.status === 503 ? "请先在服务器配置 DeepSeek 密钥。" : "请求失败，请重试。")
+    throw new Error(
+      res.status === 503
+        ? "请先在服务器配置 AI 密钥（GEMINI_API_KEY 或 DEEPSEEK_API_KEY）。"
+        : "请求失败，请重试。",
+    )
   const json = await res.json()
   return json.data ?? json
 }
@@ -159,8 +163,37 @@ async function loadLanguages() {
   const target = current
   disableAI(true)
   try {
-    const { languages, preferences } = await request("/local/ai-languages")
+    const { languages, preferences, provider, providers } = await request("/local/ai-languages")
     if (current !== target) return
+    let activeProvider = provider || ""
+    const providerSelect = $("#provider")
+    if (providerSelect && Array.isArray(providers)) {
+      providerSelect.replaceChildren()
+      for (const item of providers) {
+        providerSelect.add(
+          new Option(item.configured ? item.label : `${item.label}（未配置）`, item.id),
+        )
+      }
+      providerSelect.value = activeProvider
+      providerSelect.onchange = async () => {
+        disableAI(true)
+        $("output").textContent = ""
+        try {
+          const value = providerSelect.value
+          const next = await request("/local/ai-languages", "PATCH", { provider: value })
+          if (target !== current) return
+          activeProvider = next.provider || value
+          providerSelect.value = activeProvider
+          for (const button of aiButtons) resetAI(button)
+        } catch (e) {
+          if (target !== current) return
+          providerSelect.value = activeProvider
+          $("output").textContent = e.message
+        } finally {
+          if (target === current) disableAI(false)
+        }
+      }
+    }
     for (const button of aiButtons) {
       const action = button.dataset.ai
       const select = $("#" + action)
@@ -204,6 +237,7 @@ for (const button of aiButtons) {
         id: current.item.entries.id,
         action,
         language: $("#" + action).value || "zh-CN",
+        provider: $("#provider")?.value || undefined,
       })
       if (signal.aborted) return
       $("output").textContent = ""
