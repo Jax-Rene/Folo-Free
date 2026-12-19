@@ -76,6 +76,7 @@ export const defaultUISettings: UISettings = {
   contentFontSize: 16,
   dateFormat: "default",
   contentLineHeight: 1.75,
+  contentWidth: "default",
   // Content
   readerRenderInlineStyle: true,
   codeHighlightThemeLight: "github-light",

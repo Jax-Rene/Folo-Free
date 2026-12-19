@@ -47,8 +47,12 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          xcrun swiftc -warnings-as-errors -enable-bare-slash-regex apps/native-desktop/macos/{HTMLDocument,Tests}.swift -o "$RUNNER_TEMP/html-tests"
+          "$RUNNER_TEMP/html-tests"
           xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,Fixture}.swift -o "$RUNNER_TEMP/fixture"
           node selfhost/test/native-desktop.mjs "$RUNNER_TEMP/fixture"
+          xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,HTMLDocument,FullFixture}.swift -o "$RUNNER_TEMP/full-fixture"
+          node apps/native-desktop/tests/native-full.mjs "$RUNNER_TEMP/full-fixture"
           bash apps/native-desktop/tests/mac.sh
           bash apps/native-desktop/macos/build.sh "$PWD/out"
           ditto -x -k out/FoloQA-macos.zip "$RUNNER_TEMP/smoke"

@@ -10,6 +10,7 @@ import { memo, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { setAIPanelVisibility } from "~/atoms/settings/ai"
+import { useUISettingKey } from "~/atoms/settings/ui"
 import type { TocRef } from "~/components/ui/markdown/components/Toc"
 import { Toc } from "~/components/ui/markdown/components/Toc"
 import { useFeature } from "~/hooks/biz/useFeature"
@@ -93,6 +94,8 @@ const BackTopIndicator: Component = memo(({ className }) => {
   )
 })
 
+const TOC_MIN_RIGHT_GAP_PX = 140
+
 export const ContainerToc = memo(
   ({
     ref,
@@ -104,12 +107,41 @@ export const ContainerToc = memo(
     stickyClassName?: string
   }) => {
     const wrappedElement = useWrappedElement()
+    const scrollElement = useScrollViewElement()
+    const { w: wrappedWidth } = useWrappedElementSize()
+    const contentWidth = useUISettingKey("contentWidth")
+    const isDefaultWidth = !contentWidth || contentWidth === "default"
+    const [hasEnoughRightSpace, setHasEnoughRightSpace] = useState(false)
+
+    useEffect(() => {
+      if (isDefaultWidth || !wrappedElement || !scrollElement) {
+        return
+      }
+
+      const updateSpace = () => {
+        const rightGap =
+          scrollElement.getBoundingClientRect().right - wrappedElement.getBoundingClientRect().right
+        setHasEnoughRightSpace(rightGap >= TOC_MIN_RIGHT_GAP_PX)
+      }
+
+      updateSpace()
+      const observer = new ResizeObserver(updateSpace)
+      observer.observe(scrollElement)
+      return () => {
+        observer.disconnect()
+      }
+    }, [isDefaultWidth, scrollElement, wrappedElement, wrappedWidth])
+
+    if (!isDefaultWidth && !hasEnoughRightSpace) {
+      return null
+    }
 
     return (
       <RootPortal to={wrappedElement!}>
         <div
           className={cn(
-            "group absolute right-[-130px] top-0 hidden h-full w-[100px] @[770px]:block",
+            "group absolute right-[-130px] top-0 h-full w-[100px]",
+            isDefaultWidth ? "hidden @[770px]:block" : "block",
             className,
           )}
           data-hide-in-print
@@ -118,14 +150,18 @@ export const ContainerToc = memo(
             <Toc
               ref={ref}
               className={cn(
-                "flex flex-col items-end animate-in fade-in-0 slide-in-from-bottom-12 easing-spring spring-soft",
+                "flex flex-col animate-in fade-in-0 slide-in-from-bottom-12 easing-spring spring-soft",
                 "max-h-[calc(100vh-100px)] overflow-auto scrollbar-none",
-                "@[700px]:-translate-x-12 @[800px]:-translate-x-4 @[900px]:translate-x-0 @[900px]:items-start",
+                isDefaultWidth
+                  ? "items-end @[700px]:-translate-x-12 @[800px]:-translate-x-4 @[900px]:translate-x-0 @[900px]:items-start"
+                  : "items-start",
               )}
             />
             <BackTopIndicator
               className={
-                "@[700px]:-translate-x-4 @[800px]:-translate-x-8 @[900px]:translate-x-0 @[900px]:items-start"
+                isDefaultWidth
+                  ? "@[700px]:-translate-x-4 @[800px]:-translate-x-8 @[900px]:translate-x-0 @[900px]:items-start"
+                  : "items-start"
               }
             />
           </div>
