@@ -11,7 +11,7 @@ apps/selfhost-mac/build.sh --public "$scratch/main"
 bash apps/native-desktop/macos/build.sh "$scratch/qa"
 ditto -c -k --keepParent "$scratch/main/Folo Free.app" "$scratch/reader.zip"
 node apps/native-desktop/sign-release.mjs release macos-reader "$scratch/feed" "$scratch/reader.zip" 1.0.2 3
-node apps/native-desktop/sign-release.mjs release macos-qa "$scratch/feed" "$scratch/qa/FoloQA-macos.zip" 0.1.1 2
+node apps/native-desktop/sign-release.mjs release macos-qa "$scratch/feed" "$scratch/qa/FoloQA-macos.zip" 0.2.0 3
 xcrun swiftc -swift-version 6 -warnings-as-errors apps/native-desktop/{macos/DesktopRelease,tests/UpdateTest}.swift -o "$scratch/verify"
 for item in 'main/Folo Free.app' 'qa/Folo Free QA.app'; do
   app="$scratch/$item"
