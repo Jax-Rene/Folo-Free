@@ -1,9 +1,10 @@
 import { useEntry } from "@follow/store/entry/hooks"
 import { cn } from "@follow/utils/utils"
 
+import { useUISettingKey } from "~/atoms/settings/ui"
 import { usePreviewMedia } from "~/components/ui/media/hooks"
 import { SwipeMedia } from "~/components/ui/media/SwipeMedia"
-import { readableContentMaxWidthClassName } from "~/constants/ui"
+import { getReadableContentMaxWidthClassName } from "~/constants/ui"
 
 import { AuthorHeader, ContentBody } from "./shared"
 import type { EntryLayoutProps } from "./types"
@@ -16,6 +17,7 @@ export const PicturesLayout: React.FC<EntryLayoutProps> = ({
 }) => {
   const entry = useEntry(entryId, (state) => ({ media: state.media, id: state.id }))
   const previewMedia = usePreviewMedia()
+  const contentWidth = useUISettingKey("contentWidth")
 
   if (!entry) return null
 
@@ -32,7 +34,10 @@ export const PicturesLayout: React.FC<EntryLayoutProps> = ({
       )}
 
       {/* Single Author header without avatar */}
-      <AuthorHeader entryId={entryId} className={cn("mx-auto", readableContentMaxWidthClassName)} />
+      <AuthorHeader
+        entryId={entryId}
+        className={cn("mx-auto", getReadableContentMaxWidthClassName(contentWidth))}
+      />
 
       {/* Text Content Section */}
       <ContentBody

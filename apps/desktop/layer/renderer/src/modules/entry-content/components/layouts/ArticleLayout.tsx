@@ -14,7 +14,10 @@ import { ErrorBoundary } from "~/components/common/ErrorBoundary"
 import { ShadowDOM } from "~/components/common/ShadowDOM"
 import type { TocRef } from "~/components/ui/markdown/components/Toc"
 import { useInPeekModal } from "~/components/ui/modal/inspire/InPeekModal"
-import { readableContentMaxWidthClassName } from "~/constants/ui"
+import {
+  getReadableContentHorizontalPaddingClassName,
+  getReadableContentMaxWidthClassName,
+} from "~/constants/ui"
 import { useRenderStyle } from "~/hooks/biz/useRenderStyle"
 import { useOptionalChatHasMessages } from "~/modules/ai-chat/store/hooks"
 import { EntryContentHTMLRenderer } from "~/modules/renderer/html"
@@ -55,6 +58,7 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
   const [translated, setTranslated] = useState<BilingualArticle>()
   const bilingual = translated?.id === entryId ? translated : undefined
   const savedCustomCSS = useUISettingKey("customCSS")
+  const contentWidth = useUISettingKey("contentWidth")
   const customCSSPreview = useAtomValue(customCSSPreviewAtom)
   const customCSS = customCSSPreview ?? savedCustomCSS
 
@@ -69,12 +73,18 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
   if (!entry) return null
 
   return (
-    <div className={cn(readableContentMaxWidthClassName, "mx-auto mt-1 px-4")}>
+    <div
+      className={cn(
+        getReadableContentMaxWidthClassName(contentWidth),
+        getReadableContentHorizontalPaddingClassName(contentWidth),
+        "mx-auto mt-1",
+      )}
+    >
       <EntryTitle
         entryId={entryId}
         localTitle={bilingual?.title}
         compact={compact}
-        containerClassName="mt-12 print:mt-6"
+        containerClassName="mt-5 print:mt-6"
       />
 
       <ArticleAudioPlayer entryId={entryId} />
