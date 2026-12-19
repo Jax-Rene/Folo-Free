@@ -1,6 +1,8 @@
 {
   "local_ai_error": "生成失败，请检查模型或网络后重试。",
-  "local_ai_setup": "请在服务器配置 DEEPSEEK_API_KEY 后重启。",
+  "local_ai_provider": "AI 服务",
+  "local_ai_setup": "请在服务器配置 GEMINI_API_KEY 或 DEEPSEEK_API_KEY 后重启。",
+  "local_ai_unconfigured": "未配置",
   "local_cached": "已缓存",
   "local_manage": "管理",
   "local_summary": "摘要",

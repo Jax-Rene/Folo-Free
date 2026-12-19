@@ -224,6 +224,12 @@ h1 {
   border-left: 1px solid var(--line);
   font-size: 13px;
 }
+.actions select#provider {
+  width: auto;
+  padding: 0 10px;
+  border-left: none;
+  color: var(--accent);
+}
 .actions button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--paper);

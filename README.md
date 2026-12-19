@@ -2,7 +2,7 @@
 
 [下载 Android、macOS 和服务端](https://github.com/Jax-Rene/Folo-Free/releases/latest) · [构建状态](https://github.com/Jax-Rene/Folo-Free/actions/workflows/selfhost.yml)
 
-单用户自托管的 Folo Web 分支，支持 SQLite、RSS / Atom、OPML、已读、收藏和自备 DeepSeek 密钥。首次运行 `sh selfhost/up.sh`，详见[部署、使用与测试](docs/self-hosted-web.md)。
+单用户自托管的 Folo Web 分支，支持 SQLite、RSS / Atom、OPML、已读、收藏和自备 Gemini / DeepSeek 密钥。首次运行 `sh selfhost/up.sh`，详见[部署、使用与测试](docs/self-hosted-web.md)。
 
 ---
 

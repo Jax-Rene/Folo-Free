@@ -58,8 +58,12 @@ if ($("#login")) {
     dialog.showModal()
   }
   async function render() {
-    const { feeds, counts, configured, model } = await api("/local/state")
-    $("#ai").textContent = `DeepSeek · ${configured ? model : "未配置密钥"}`
+    const { feeds, counts, configured, model, provider, providers } = await api("/local/state")
+    const active = Array.isArray(providers)
+      ? providers.find((item) => item.id === provider)
+      : undefined
+    const label = active?.label || "AI"
+    $("#ai").textContent = `${label} · ${configured ? model : "未配置密钥"}`
     $("#count").textContent = `我的订阅  ·  ${feeds.length}`
     $("#groups").replaceChildren(
       ...[...new Set(feeds.map((f) => f.category).filter(Boolean))].map((g) =>

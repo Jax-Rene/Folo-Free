@@ -46,13 +46,13 @@ ssh -L 8080:127.0.0.1:8080 user@your-server
 
 从 Folo 导入时，`https://rsshub.app/xiaoyuzhou/podcast/<id>` 和 `https://rsshub.app/appstore/xianmian` 两种地址会保留在订阅列表中。刷新时服务器直接读取小宇宙公开节目页或 AppSo 公开数据，不需要额外的 RSSHub 实例。
 
-## DeepSeek
+## AI 摘要与翻译（Gemini / DeepSeek）
 
-在根目录 `.env` 填写 `DEEPSEEK_API_KEY`，可选设置 `DEEPSEEK_MODEL`，默认 `deepseek-flash`。更改环境变量后执行 `docker compose up -d --force-recreate --wait`。无需配置任何 VITE 密钥。未设置密钥时可以正常阅读，点击 AI 操作时提示配置。
+在根目录 `.env` 填写 `GEMINI_API_KEY`（可选 `GEMINI_MODEL`，默认 `gemini-2.5-flash`）和/或 `DEEPSEEK_API_KEY`（可选 `DEEPSEEK_MODEL`，默认 `deepseek-flash`），可选设置 `AI_PROVIDER`（`gemini` 或 `deepseek`）指定默认提供商。更改环境变量后执行 `docker compose up -d --force-recreate --wait`。无需配置任何 VITE 密钥。未设置密钥时可以正常阅读，点击 AI 操作时提示配置。
 
-在文章标题下，分别点击「摘要」和「对照翻译」旁边的语言名即可设置目标语言。桌面端默认沿用 Folo 操作语言（一般跟随应用语言），手机轻量页默认简体中文。选定的语言保存在服务端，其他设备下次打开文章时生效。改语言仅收起对应结果，不会自动调用模型。
+在文章标题下，分别点击「摘要」和「对照翻译」旁边的语言名即可设置目标语言，也可以直接切换 AI 提供商（Gemini / DeepSeek）。桌面端默认沿用 Folo 操作语言（一般跟随应用语言），手机轻量页默认简体中文。选定的语言和 AI 提供商保存在服务端，其他设备下次打开文章时生效。改语言或切换提供商仅收起对应结果，不会自动调用模型。
 
-点击「对照翻译」后，原文标题和各段下方分别显示译文，保留图片、链接及代码块。再点一次恢复原文。可同时展开摘要。正文以纯文本发送至 [DeepSeek 官方接口](https://api-docs.deepseek.com/)，费用由自己的账户承担。长文翻译分批请求并校验段落编号，正文和标题合计超过 12 万字符时拒绝请求。缓存键包含文章 ID、正文与标题、操作、语言和模型。重复点击可折叠结果，再次展开命中缓存。失败结果不缓存。原版云端聊天、推荐、推送、会员和跨账号同步不在这个版本内。
+点击「对照翻译」后，原文标题和各段下方分别显示译文，保留图片、链接及代码块。再点一次恢复原文。可同时展开摘要。正文以纯文本发送至所选服务商官方接口（[Google Gemini API](https://ai.google.dev/gemini-api/docs) 或 [DeepSeek 官方接口](https://api-docs.deepseek.com/)），费用由自己的账户承担。长文翻译分批请求并校验段落编号，正文和标题合计超过 12 万字符时拒绝请求。缓存键包含文章 ID、正文与标题、操作、语言、提供商和模型。重复点击可折叠结果，再次展开命中缓存。失败结果不缓存。原版云端聊天、推荐、推送、会员和跨账号同步不在这个版本内。
 
 ## 运维与备份
 
