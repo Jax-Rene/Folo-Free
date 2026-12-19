@@ -24,12 +24,10 @@ export type AIConfig = {
 }
 
 export type AIResult =
-  | { text: string; cached: boolean; provider: AIProviderId; model: string }
+  | { text: string; cached: boolean }
   | {
       text: string
       cached: boolean
-      provider: AIProviderId
-      model: string
       title: string
       html: string
     }
@@ -257,13 +255,11 @@ export function createAI(
       ]),
     )
     function result(value: string, cached: boolean): AIResult {
-      if (!article) return { text: value, cached, provider, model }
+      if (!article) return { text: value, cached }
       const translations: string[] = JSON.parse(value)
       return {
         text: translations.join("\n\n"),
         cached,
-        provider,
-        model,
         ...article.render(translations, language),
       }
     }

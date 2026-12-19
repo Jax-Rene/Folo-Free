@@ -464,15 +464,12 @@ test("Gemini provider works alongside DeepSeek with isolated cache and user swit
   const geminiSummary = await (
     await call("/local/ai", "POST", { id, action: "summary", language: "zh-CN" })
   ).json()
-  assert.equal(geminiSummary.text, "gemini-summary")
-  assert.equal(geminiSummary.provider, "gemini")
-  assert.equal(geminiSummary.cached, false)
+  assert.deepEqual(geminiSummary, { text: "gemini-summary", cached: false })
 
   const geminiTranslation = await (
     await call("/local/ai", "POST", { id, action: "translation", language: "zh-CN" })
   ).json()
   assert.equal(geminiTranslation.title, "G:First")
-  assert.equal(geminiTranslation.provider, "gemini")
 
   // Rejects unknown provider.
   assert.equal((await call("/local/ai-languages", "PATCH", { provider: "unknown" })).status, 400)
@@ -491,9 +488,7 @@ test("Gemini provider works alongside DeepSeek with isolated cache and user swit
   const deepseekSummary = await (
     await call("/local/ai", "POST", { id, action: "summary", language: "zh-CN" })
   ).json()
-  assert.equal(deepseekSummary.text, "deepseek-summary")
-  assert.equal(deepseekSummary.provider, "deepseek")
-  assert.equal(deepseekSummary.cached, false)
+  assert.deepEqual(deepseekSummary, { text: "deepseek-summary", cached: false })
 
   // Switching back to Gemini hits the Gemini cache without a new API call.
   await call("/local/ai-languages", "PATCH", { provider: "gemini" })
