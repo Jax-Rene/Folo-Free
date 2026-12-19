@@ -55,10 +55,10 @@ jobs:
           node apps/native-desktop/tests/native-full.mjs "$RUNNER_TEMP/full-fixture"
           bash apps/native-desktop/tests/mac.sh
           bash apps/native-desktop/macos/build.sh "$PWD/out"
-          ditto -x -k out/FoloQA-macos.zip "$RUNNER_TEMP/smoke"
-          app="$RUNNER_TEMP/smoke/Folo Free QA.app"
-          codesign --verify --strict "$app"
-          "$app/Contents/MacOS/FoloQA" &
+          ditto -x -k out/Folo-Free-macOS.zip "$RUNNER_TEMP/smoke"
+          app="$RUNNER_TEMP/smoke/Folo Free.app"
+          codesign --verify --strict --deep --all-architectures "$app"
+          "$app/Contents/MacOS/FoloFree" &
           pid=$!
           sleep 5
           kill -0 "$pid"
@@ -97,7 +97,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: FoloQA-${{ runner.os }}
+          name: ${{ runner.os == 'macOS' && 'Folo-Free-macOS' || 'FoloQA-Windows' }}
           path: |
             out/*.zip
             out/*.sha256

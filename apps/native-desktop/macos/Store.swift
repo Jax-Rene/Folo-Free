@@ -71,7 +71,7 @@ final class AppStore: ObservableObject {
 
   init(
     settings: ReaderSettings,
-    service: String = "dev.jaxrene.folo.desktop.qa",
+    service: String = "io.github.folo-free.reader",
     transport: Transport? = nil
   ) {
     self.settings = settings
