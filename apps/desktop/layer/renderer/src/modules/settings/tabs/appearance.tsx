@@ -6,7 +6,10 @@ import { ResponsiveSelect } from "@follow/components/ui/select/responsive.js"
 import { useIsDark, useThemeAtomValue } from "@follow/hooks"
 import { ELECTRON_BUILD, IN_ELECTRON } from "@follow/shared/constants"
 import { getAccentColorValue } from "@follow/shared/settings/constants"
-import type { AccentColor } from "@follow/shared/settings/interface"
+import type {
+  AccentColor,
+  ContentWidth as ContentWidthValue,
+} from "@follow/shared/settings/interface"
 import { capitalizeFirstLetter, getOS } from "@follow/utils/utils"
 import dayjs from "dayjs"
 import { throttle } from "es-toolkit/compat"
@@ -94,6 +97,7 @@ export const SettingAppearance = () => {
             type: "title",
             value: t("appearance.reading_view.title"),
           },
+          !isMobile && ContentWidth,
 
           {
             type: "title",
@@ -495,6 +499,34 @@ const ContentLineHeight = () => {
         />
       </div>
       <SettingDescription>{t("appearance.content_line_height.description")}</SettingDescription>
+    </SettingItemGroup>
+  )
+}
+
+const ContentWidth = () => {
+  const { t } = useTranslation("settings")
+  const contentWidth = useUISettingKey("contentWidth") || "default"
+  return (
+    <SettingItemGroup>
+      <div className="mt-4 flex items-center justify-between">
+        <span className="shrink-0 text-sm font-medium">{t("appearance.content_width.label")}</span>
+
+        <ResponsiveSelect
+          items={[
+            { value: "default", label: t("appearance.content_width.default") },
+            { value: "medium", label: t("appearance.content_width.medium") },
+            { value: "wide", label: t("appearance.content_width.wide") },
+            { value: "full", label: t("appearance.content_width.full") },
+          ]}
+          value={contentWidth}
+          onValueChange={(value) => {
+            setUISetting("contentWidth", value as ContentWidthValue)
+          }}
+          triggerClassName="w-48"
+          size="sm"
+        />
+      </div>
+      <SettingDescription>{t("appearance.content_width.description")}</SettingDescription>
     </SettingItemGroup>
   )
 }

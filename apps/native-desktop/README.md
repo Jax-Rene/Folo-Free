@@ -9,10 +9,10 @@ password. The address must be an origin without a path. The client opens its
 own web API session and stores the origin and cookie in Keychain or via DPAPI.
 Sign out while online to revoke the session on the server.
 
-The initial view lists up to 100 recent entries plus timestamp ties. Opening an
-entry downloads the full body as plain text and marks it read. Refresh fetches
-the latest list. Images, rich formatting, older pages and subscription editing
-are outside this baseline.
+## Clients
+
+- **macOS (SwiftUI, macOS 14+, Apple Silicon & Intel)**: Full pure-SwiftUI native reader (zero WebKit / zero WebView) featuring a 3-column `NavigationSplitView`, pure-Swift HTML renderer (`HTMLDocument.swift`) with authenticated `/media/` image loading & lightbox preview, code blocks, tables, blockquotes, nested lists, inline links/formatting, **direct drag-to-resize reading width** (440–1600 pt, double-click edge to reset) plus 4 presets (`⌘1`–`⌘4`), typography/theme settings, AI summary & bilingual translation (Gemini / DeepSeek switching), subscription CRUD + OPML import/export, and keyboard shortcuts (`J/K`, `M`, `S`, `O`, `⌘N`, `⌘R`, `⌘U`, `⇧⌘A`, `⇧⌘S`, `⇧⌘T`).
+- **Windows (WPF, .NET 10, Windows x64)**: Minimal baseline listing up to 100 recent entries plus timestamp ties, downloading the full body as plain text and marking it read on open. Images, rich formatting, older pages and subscription editing are outside the Windows baseline.
 
 ## Reproduce
 
@@ -28,8 +28,12 @@ On macOS with Xcode command line tools and an unlocked keychain:
 
 ```sh
 out=$(mktemp -d)
-xcrun swiftc -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,Fixture}.swift -o "$out/fixture"
+xcrun swiftc -warnings-as-errors -enable-bare-slash-regex apps/native-desktop/macos/{HTMLDocument,Tests}.swift -o "$out/html-tests"
+"$out/html-tests"
+xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,Fixture}.swift -o "$out/fixture"
 node selfhost/test/native-desktop.mjs "$out/fixture"
+xcrun swiftc -warnings-as-errors -enable-bare-slash-regex -D FIXTURE apps/native-desktop/macos/{Reader,HTMLDocument,FullFixture}.swift -o "$out/full-fixture"
+node apps/native-desktop/tests/native-full.mjs "$out/full-fixture"
 bash apps/native-desktop/macos/build.sh "$out"
 ```
 

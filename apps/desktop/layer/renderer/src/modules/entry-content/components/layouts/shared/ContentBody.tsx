@@ -2,8 +2,9 @@ import { useEntry } from "@follow/store/entry/hooks"
 import { cn } from "@follow/utils/utils"
 
 import { useSpotlightSettingKey } from "~/atoms/settings/spotlight"
+import { useUISettingKey } from "~/atoms/settings/ui"
 import { HTML } from "~/components/ui/markdown/HTML"
-import { readableContentMaxWidthClassName } from "~/constants/ui"
+import { getReadableContentMaxWidthClassName } from "~/constants/ui"
 import { useRenderStyle } from "~/hooks/biz/useRenderStyle"
 
 interface ContentBodyProps {
@@ -34,6 +35,7 @@ export const ContentBody: React.FC<ContentBodyProps> = ({
     baseLineHeight: compact ? 1.625 : 1.7,
   })
   const spotlightRules = useSpotlightSettingKey("spotlights")
+  const contentWidth = useUISettingKey("contentWidth")
 
   if (!entry) return null
 
@@ -48,7 +50,7 @@ export const ContentBody: React.FC<ContentBodyProps> = ({
         "prose dark:prose-invert",
         "prose-blockquote:mt-0",
         "cursor-auto select-text",
-        readableContentMaxWidthClassName,
+        getReadableContentMaxWidthClassName(contentWidth),
         compact ? "text-sm leading-relaxed" : "text-base leading-relaxed",
         className,
       )}

@@ -1,136 +1,311 @@
+import AppKit
 import SwiftUI
 
 @main
 struct FoloDesktop: App {
+  @StateObject private var settings: ReaderSettings
+  @StateObject private var store: AppStore
   @StateObject private var updates = DesktopUpdates()
 
+  init() {
+    let readerSettings = ReaderSettings()
+    _settings = StateObject(wrappedValue: readerSettings)
+    _store = StateObject(wrappedValue: AppStore(settings: readerSettings))
+  }
+
   var body: some Scene {
-    Window("Folo Free QA", id: "reader") {
-      LibraryView(updates: updates).frame(minWidth: 800, minHeight: 520).tint(.orange)
+    Window("Folo Free", id: "reader") {
+      RootView(store: store, settings: settings, updates: updates)
+        .frame(minWidth: 900, minHeight: 560)
+        .tint(.orange)
+        .preferredColorScheme(settings.appearance.colorScheme)
     }
+    .defaultSize(width: 1360, height: 860)
     .commands {
       CommandGroup(after: .appInfo) {
         if updates.app != nil {
           Button(DesktopUpdates.manualTitle) { updates.manual() }
           Toggle(
             DesktopUpdates.autoTitle,
-            isOn: Binding(
-              get: { updates.enabled }, set: { updates.setEnabled($0) }))
+            isOn: Binding(get: { updates.enabled }, set: { updates.setEnabled($0) }))
         }
       }
+
+      CommandMenu("订阅") {
+        Button("添加订阅…") {
+          store.showingAddSubscription = true
+        }
+        .keyboardShortcut("n", modifiers: .command)
+        .disabled(!store.signedIn)
+
+        Button("刷新订阅源") {
+          let target = if case .feed(let id) = store.selection { id } else { nil as String? }
+          Task { await store.refreshRemoteFeeds(feedId: target) }
+        }
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(!store.signedIn || store.isRefreshing)
+
+        Divider()
+
+        Toggle("仅显示未读", isOn: $settings.showUnreadOnly)
+          .keyboardShortcut("u", modifiers: .command)
+          .disabled(!store.signedIn)
+
+        Button("全部标为已读") {
+          Task { await store.markAllRead() }
+        }
+        .keyboardShortcut("a", modifiers: [.command, .shift])
+        .disabled(!store.signedIn || store.selection == .starred)
+      }
+
+      CommandMenu("文章") {
+        Button("下一篇") {
+          store.selectNextEntry()
+        }
+        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+        .disabled(!store.signedIn)
+
+        Button("上一篇") {
+          store.selectPreviousEntry()
+        }
+        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+        .disabled(!store.signedIn)
+
+        Divider()
+
+        Button("切换已读/未读") {
+          if let id = store.selectedEntryId { store.toggleRead(id) }
+        }
+        .keyboardShortcut("m", modifiers: [.command, .shift])
+        .disabled(store.selectedEntryId == nil)
+
+        Button("切换收藏") {
+          if let id = store.selectedEntryId { store.toggleStarred(id) }
+        }
+        .keyboardShortcut("f", modifiers: [.command, .shift])
+        .disabled(store.selectedEntryId == nil)
+
+        Button("在浏览器中打开") {
+          store.openCurrentInBrowser()
+        }
+        .keyboardShortcut("o", modifiers: [.command, .shift])
+        .disabled(store.currentRow?.entries.url == nil)
+
+        Divider()
+
+        Button("AI 摘要") {
+          store.toggleSummary()
+        }
+        .keyboardShortcut("s", modifiers: [.command, .shift])
+        .disabled(store.selectedEntryId == nil)
+
+        Button("AI 对照翻译") {
+          store.toggleTranslation()
+        }
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+        .disabled(store.selectedEntryId == nil)
+      }
+
+      CommandMenu("排版") {
+        Button("增大字号") { settings.increaseFontSize() }
+          .keyboardShortcut("=", modifiers: .command)
+        Button("减小字号") { settings.decreaseFontSize() }
+          .keyboardShortcut("-", modifiers: .command)
+        Button("默认字号") { settings.resetFontSize() }
+          .keyboardShortcut("0", modifiers: .command)
+
+        Divider()
+
+        ForEach(Array(ReaderWidthPreset.allCases.enumerated()), id: \.element.id) { index, preset in
+          Button("宽度：\(preset.title)") {
+            settings.widthPreset = preset
+          }
+          .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+        }
+      }
+    }
+
+    Settings {
+      AppSettingsView(store: store, settings: settings, updates: updates)
+        .tint(.orange)
+        .preferredColorScheme(settings.appearance.colorScheme)
     }
   }
 }
 
-struct LibraryView: View {
+struct RootView: View {
+  @ObservedObject var store: AppStore
+  @ObservedObject var settings: ReaderSettings
   @ObservedObject var updates: DesktopUpdates
-  @State private var client = Reader(transport: Transport(), service: "dev.jaxrene.folo.desktop.qa")
-  @State private var address = ""
-  @State private var password = ""
-  @State private var signedIn = false
-  @State private var busy = false
-  @State private var message = ""
-  @State private var rows: [Row] = []
-  @State private var title = ""
-  @State private var article = ""
 
-  private func reset() {
-    updates.cancel()
-    rows = []
-    title = ""
-    article = ""
-    signedIn = false
-  }
-  private func run(_ work: @escaping @MainActor () async throws -> Void) {
-    guard !busy else { return }
-    busy = true
-    message = ""
-    Task {
-      defer { busy = false }
-      do { try await work() } catch Failure.address { message = "请输入 HTTPS 服务根地址" } catch Failure
-        .unauthorized
-      {
-        reset()
-        message = "密码错误或会话已过期"
-      } catch Failure.storage { message = "无法读写钥匙串，请检查权限" } catch { message = "请求失败，请检查服务地址和网络后重试" }
-    }
-  }
+  @State private var columnVisibility: NavigationSplitViewVisibility = .all
+  @State private var keyMonitor: Any?
+
   var body: some View {
-    VStack {
-      if busy { ProgressView().controlSize(.small) }
-      if !message.isEmpty { Text(message).foregroundStyle(.red).padding(8) }
-      if signedIn {
-        NavigationSplitView {
-          List {
-            ForEach(rows) { row in
-              Button {
-                run {
-                  article = try await client.open(row.id)
-                  title = row.entries.title
-                  if let index = rows.firstIndex(where: { $0.id == row.id }) {
-                    rows[index].read = true
-                  }
-                }
-              } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                  Text(row.feeds.title).font(.caption).foregroundStyle(.secondary)
-                  Text(row.entries.title).fontWeight(row.read ? .regular : .bold)
-                    .foregroundStyle(row.read ? Color.secondary : .primary).lineLimit(3)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
-                  .contentShape(Rectangle())
-              }.buttonStyle(.plain)
-            }
-          }.navigationSplitViewColumnWidth(300)
-            .toolbar {
-              Button("刷新") { run { rows = try await client.list() } }
-              Button("退出") {
-                run {
-                  defer { reset() }
-                  try await client.logout()
-                }
-              }
-            }
+    ZStack(alignment: .bottom) {
+      if store.isRestoring {
+        VStack(spacing: 12) {
+          ProgressView()
+          Text("正在连接 Folo Free…")
+            .foregroundStyle(.secondary)
+        }
+      } else if store.signedIn {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+          SidebarView(store: store)
+        } content: {
+          EntryListView(store: store, settings: settings)
         } detail: {
-          if title.isEmpty {
-            ContentUnavailableView(rows.isEmpty ? "暂无文章" : "选择文章", systemImage: "newspaper")
-          } else {
-            ScrollView {
-              VStack(alignment: .leading, spacing: 22) {
-                Text(title).font(.largeTitle.bold())
-                Text(article).font(.system(size: 17)).lineSpacing(7)
-              }.textSelection(.enabled).frame(maxWidth: 680, alignment: .leading).padding(32)
-            }.id(title)
+          ArticleRendererView(store: store, settings: settings)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: store.selection) { _, _ in
+          store.loadEntries(reset: true)
+        }
+        .onChange(of: settings.showUnreadOnly) { _, _ in
+          if store.selection != .unread && store.selection != .starred {
+            store.loadEntries(reset: true)
           }
         }
-      } else {
-        VStack(spacing: 16) {
-          Text("Folo Free").font(.largeTitle.bold())
-          TextField("HTTPS 服务地址", text: $address)
-          SecureField("阅读密码", text: $password)
-          Button("登录") {
-            run {
-              let secret = password
-              password = ""
-              try await client.login(address, secret)
-              signedIn = true
-              rows = try await client.list()
-              updates.resume()
-            }
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-            .disabled(address.isEmpty || password.isEmpty)
-        }.textFieldStyle(.roundedBorder).controlSize(.large).frame(width: 320)
-      }
-    }.disabled(busy).onAppear {
-      updates.source = { [weak client] in client?.updateSource }
-      if updates.app != nil { updates.showInstallIssueIfNeeded() }
-      run {
-        if try await client.restore() {
-          address = client.origin
-          signedIn = true
-          rows = try await client.list()
-          updates.resume()
+        .onChange(of: store.selectedEntryId) { _, newValue in
+          store.selectEntry(newValue)
         }
+        .sheet(isPresented: $store.showingAddSubscription) {
+          AddSubscriptionSheet(store: store)
+        }
+        .sheet(item: $store.editingFeed) { feed in
+          EditSubscriptionSheet(feed: feed, store: store)
+        }
+        .sheet(item: $store.lightboxImage) { item in
+          ImageLightboxSheet(item: item)
+        }
+      } else {
+        LoginView(store: store)
+      }
+
+      if !store.bannerMessage.isEmpty {
+        Text(store.bannerMessage)
+          .font(.subheadline.weight(.medium))
+          .padding(.horizontal, 16)
+          .padding(.vertical, 9)
+          .background(.regularMaterial, in: Capsule())
+          .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+          .padding(.bottom, 18)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
       }
     }
+    .animation(.easeInOut(duration: 0.2), value: store.bannerMessage)
+    .onAppear {
+      store.updates = updates
+      updates.source = { [weak client = store.client] in client?.updateSource }
+      if updates.app != nil { updates.showInstallIssueIfNeeded() }
+      installKeyMonitor()
+      Task { await store.restore() }
+    }
+    .onDisappear {
+      removeKeyMonitor()
+    }
+  }
+
+  private func installKeyMonitor() {
+    removeKeyMonitor()
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+      guard store.signedIn,
+        let keyWindow = NSApp.keyWindow,
+        event.window === keyWindow,
+        keyWindow.attachedSheet == nil,
+        !(keyWindow.firstResponder is NSTextView),
+        event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+        let key = event.charactersIgnoringModifiers
+      else {
+        return event
+      }
+      switch key {
+      case "j":
+        store.selectNextEntry()
+        return nil
+      case "k":
+        store.selectPreviousEntry()
+        return nil
+      case "m":
+        if let id = store.selectedEntryId { store.toggleRead(id) }
+        return nil
+      case "s":
+        if let id = store.selectedEntryId { store.toggleStarred(id) }
+        return nil
+      case "o":
+        store.openCurrentInBrowser()
+        return nil
+      default:
+        return event
+      }
+    }
+  }
+
+  private func removeKeyMonitor() {
+    if let monitor = keyMonitor {
+      NSEvent.removeMonitor(monitor)
+      keyMonitor = nil
+    }
+  }
+}
+
+private struct LoginView: View {
+  @ObservedObject var store: AppStore
+  @State private var password = ""
+
+  var body: some View {
+    VStack(spacing: 18) {
+      Image(systemName: "newspaper.fill")
+        .font(.system(size: 44))
+        .foregroundStyle(.orange)
+
+      VStack(spacing: 4) {
+        Text("Folo Free")
+          .font(.largeTitle.bold())
+        Text("原生 macOS 阅读器")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+
+      VStack(spacing: 12) {
+        TextField("HTTPS 服务地址（例如 https://reader.example.com）", text: $store.addressInput)
+        SecureField("阅读密码", text: $password)
+      }
+      .textFieldStyle(.roundedBorder)
+      .controlSize(.large)
+
+      if !store.errorMessage.isEmpty {
+        Text(store.errorMessage)
+          .font(.callout)
+          .foregroundStyle(.red)
+          .multilineTextAlignment(.center)
+      }
+
+      Button {
+        let secret = password
+        password = ""
+        Task { await store.login(address: store.addressInput, password: secret) }
+      } label: {
+        if store.isAuthenticating {
+          HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("登录中…")
+          }
+          .frame(maxWidth: .infinity)
+        } else {
+          Text("登录")
+            .frame(maxWidth: .infinity)
+        }
+      }
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
+      .keyboardShortcut(.defaultAction)
+      .disabled(
+        store.isAuthenticating
+          || store.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          || password.isEmpty)
+    }
+    .frame(width: 360)
+    .padding(36)
   }
 }

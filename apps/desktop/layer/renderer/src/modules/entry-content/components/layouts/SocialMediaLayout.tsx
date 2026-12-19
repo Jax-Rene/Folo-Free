@@ -2,8 +2,12 @@ import { useEntry } from "@follow/store/entry/hooks"
 import { useFeedById } from "@follow/store/feed/hooks"
 import { cn } from "@follow/utils/utils"
 
+import { useUISettingKey } from "~/atoms/settings/ui"
 import { Media } from "~/components/ui/media/Media"
-import { readableContentMaxWidthClassName } from "~/constants/ui"
+import {
+  getReadableContentHorizontalPaddingClassName,
+  getReadableContentMaxWidthClassName,
+} from "~/constants/ui"
 
 import { AuthorHeader } from "./shared/AuthorHeader"
 import { ContentBody } from "./shared/ContentBody"
@@ -17,11 +21,18 @@ export const SocialMediaLayout: React.FC<EntryLayoutProps> = ({
 }) => {
   const entry = useEntry(entryId, (state) => ({ feedId: state.feedId, media: state.media }))
   const feed = useFeedById(entry?.feedId)
+  const contentWidth = useUISettingKey("contentWidth")
 
   if (!entry || !feed) return null
 
   return (
-    <div className={cn(readableContentMaxWidthClassName, "mx-auto space-y-5 pt-12 print:pt-6")}>
+    <div
+      className={cn(
+        getReadableContentMaxWidthClassName(contentWidth),
+        getReadableContentHorizontalPaddingClassName(contentWidth),
+        "mx-auto space-y-5 pt-12 print:pt-6",
+      )}
+    >
       {/* Single Author header without avatar */}
       <AuthorHeader entryId={entryId} />
 

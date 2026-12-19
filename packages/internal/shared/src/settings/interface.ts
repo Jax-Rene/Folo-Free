@@ -50,6 +50,8 @@ export interface GeneralSettings {
 
 export type AccentColor =
   "orange" | "blue" | "green" | "purple" | "pink" | "red" | "yellow" | "gray" | string // Allow custom hex colors
+
+export type ContentWidth = "default" | "medium" | "wide" | "full"
 export interface UISettings {
   accentColor: AccentColor
   customAccentColor?: string // Store custom color value
@@ -87,6 +89,7 @@ export interface UISettings {
   contentFontSize: number
   dateFormat: string
   contentLineHeight: number
+  contentWidth: ContentWidth
 
   // Action Order
   toolbarOrder: {
