@@ -1,4 +1,6 @@
-# Folo Free for macOS
+# Folo Free for macOS (Legacy WebKit Wrapper)
+
+> 默认发布的 `Folo-Free-macOS.zip` 已切换为 `apps/native-desktop/macos/` 中的纯 SwiftUI 原生客户端（`Folo Free.app`，零 WebKit）。本目录保留旧版 WebKit 壳作为备用。
 
 使用 Swift、AppKit 和系统 WebKit 加载自托管阅读器。支持 macOS 14 及以上的 Apple 芯片和 Intel Mac。正文、订阅、收藏和 AI 缓存由原来的服务端管理。需要联网。登录会话由 WebKit 单独保存。
 
