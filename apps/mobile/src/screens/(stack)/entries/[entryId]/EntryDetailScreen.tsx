@@ -13,7 +13,14 @@ import { atom, useAtomValue, useSetAtom } from "jotai"
 import { use, useCallback, useEffect, useMemo, useState } from "react"
 import { View } from "react-native"
 import type { SharedValue } from "react-native-reanimated"
-import Animated, { FadeInDown, FadeInUp, useSharedValue, withTiming } from "react-native-reanimated"
+import Animated, {
+  FadeInDown,
+  FadeInUp,
+  runOnJS,
+  useAnimatedReaction,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useColor } from "react-native-uikit-colors"
 
@@ -25,6 +32,7 @@ import {
 import { useUISettingKey } from "@/src/atoms/settings/ui"
 import { BottomTabBarHeightContext } from "@/src/components/layouts/tabbar/contexts/BottomTabBarHeightContext"
 import { SafeNavigationScrollView } from "@/src/components/layouts/views/SafeNavigationScrollView"
+import { sharedWebViewHeightAtom } from "@/src/components/native/webview/atom"
 import { EntryContentWebView } from "@/src/components/native/webview/EntryContentWebView"
 import { WebViewManager } from "@/src/components/native/webview/webview-manager"
 import { RelativeDateTime } from "@/src/components/ui/datetime/RelativeDateTime"
@@ -177,6 +185,22 @@ const EntryReader = ({
 }) => {
   usePrefetchEntryDetail(entryId, isInbox)
   const [bilingual, setBilingual] = useState<BilingualEntry>()
+  const [scrollRatio, setScrollRatio] = useState(0)
+  const webViewHeight = useAtomValue(sharedWebViewHeightAtom)
+  const { reAnimatedScrollY } = use(ScreenItemContext)
+  useAnimatedReaction(
+    () => {
+      const denom = Math.max(1, webViewHeight)
+      const raw = Math.max(0, Math.min(1, reAnimatedScrollY.value / denom))
+      return Math.round(raw * 20) / 20
+    },
+    (next, previous) => {
+      if (next !== previous) {
+        runOnJS(setScrollRatio)(next)
+      }
+    },
+    [webViewHeight],
+  )
   const entry = useEntry(entryId, (state) => ({
     title: state.title,
     summary: state.settings?.summary,
@@ -246,7 +270,11 @@ const EntryReader = ({
             </ItemPressable>
             <View className="px-5">
               {isSelfhostQA ? (
-                <SelfhostAI entryId={entryId} onTranslation={setBilingual} />
+                <SelfhostAI
+                  entryId={entryId}
+                  scrollRatio={scrollRatio}
+                  onTranslation={setBilingual}
+                />
               ) : (
                 <EntryAISummary entryId={entryId} />
               )}

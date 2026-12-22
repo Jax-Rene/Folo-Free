@@ -509,3 +509,124 @@ test("Gemini provider works alongside DeepSeek with isolated cache and user swit
   })
   await assert.rejects(failing(id, "summary", "en", "gemini"))
 })
+
+test("bilingual translation skips non-translatable blocks, coerces JSON primitives, strips fences and retries omitted keys", async (t) => {
+  const { store } = await start(t)
+  await store.subscribe(feed)
+  const id = store.list({})[0].entries.id
+  store.db
+    .prepare("UPDATE articles SET title=?, content=? WHERE id=?")
+    .run("Release 2026", "<p>2026</p><p>---</p><p>Hello world</p><p>Second line</p>", id)
+
+  const seenBatches: Record<string, string>[] = []
+  let omittedOnce = false
+  const run = createAI(store, {
+    gemini: { key: "gemini-key", model: "gemini-2.5-flash" },
+    send: async (_url, options) => {
+      const req = JSON.parse(String(options?.body))
+      // Thinking disabled for gemini-2.5-flash
+      assert.deepEqual(req.generationConfig?.thinkingConfig, { thinkingBudget: 0 })
+      const batch = JSON.parse(req.contents[0].parts[0].text) as Record<string, string>
+      seenBatches.push(batch)
+      const values = Object.values(batch)
+      assert.ok(!values.includes("2026"), "Numeric-only paragraph should not be sent to LLM")
+      assert.ok(!values.includes("---"), "Punctuation-only paragraph should not be sent to LLM")
+      const entries = Object.entries(batch)
+      let out: Record<string, unknown>
+      if (!omittedOnce && entries.length >= 2) {
+        omittedOnce = true
+        // Omit last key once and return a number for another key
+        out = Object.fromEntries(
+          entries.slice(0, -1).map(([k, v], idx) => [k, idx === 0 ? 2026 : `译:${v}`]),
+        )
+      } else {
+        out = Object.fromEntries(entries.map(([k, v]) => [k, `译:${v}`]))
+      }
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: `\`\`\`json\n${JSON.stringify(out)}\n\`\`\`` }] },
+          },
+        ],
+      })
+    },
+  })
+  const result = await run(id, "translation", "zh-CN", "gemini")
+  assert.ok("html" in result)
+  assert.equal(result.title, "2026")
+  assert.match(result.html, /2026<span lang="zh-CN" dir="auto">2026<\/span>/)
+  assert.match(result.html, /---<span lang="zh-CN" dir="auto">---<\/span>/)
+  assert.match(result.html, /Hello world<span lang="zh-CN" dir="auto">译:Hello world<\/span>/)
+  assert.match(result.html, /Second line<span lang="zh-CN" dir="auto">译:Second line<\/span>/)
+  assert.equal(seenBatches.length, 2, "Expected exactly one targeted retry for the omitted key")
+  assert.equal(Object.keys(seenBatches[1]).length, 1)
+
+  // Non-flash Gemini model must NOT set thinkingBudget: 0
+  let proConfig: Record<string, unknown> | undefined
+  const pro = createAI(store, {
+    gemini: { key: "gemini-key", model: "gemini-2.5-pro" },
+    send: async (_url, options) => {
+      const req = JSON.parse(String(options?.body))
+      proConfig = req.generationConfig
+      return Response.json({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: "pro-summary" }] } }],
+      })
+    },
+  })
+  await pro(id, "summary", "en", "gemini")
+  assert.equal(proConfig?.thinkingConfig, undefined)
+})
+
+test("incremental translateRange merges shared block cache and avoids duplicate calls on full translation", async (t) => {
+  const { store } = await start(t)
+  await store.subscribe(feed)
+  const id = store.list({})[0].entries.id
+  store.db
+    .prepare("UPDATE articles SET title=?, content=? WHERE id=?")
+    .run(
+      "Title",
+      "<p>One</p><p>Two</p><p>Three</p><p>Four</p>",
+      id,
+    )
+
+  let calls = 0
+  const run = createAI(store, "test-key", "deepseek-flash", async (_url, options) => {
+    calls++
+    const req = JSON.parse(String(options?.body))
+    const batch = JSON.parse(req.messages[1].content) as Record<string, string>
+    const content = JSON.stringify(
+      Object.fromEntries(Object.entries(batch).map(([k, v]) => [k, `ZH:${v}`])),
+    )
+    return Response.json({ choices: [{ message: { content } }] })
+  })
+
+  const first = await run.translateRange(id, "zh-CN", { start: 0, count: 2 })
+  assert.equal(first.total, 5)
+  assert.equal(first.translatedCount, 2)
+  assert.equal(first.done, false)
+  assert.equal(first.nextStart, 2)
+  assert.equal(first.title, "ZH:Title")
+  assert.match(first.html, /One<span lang="zh-CN" dir="auto">ZH:One<\/span>/)
+  assert.doesNotMatch(first.html, /ZH:Two/)
+  assert.equal(calls, 1)
+
+  // Repeat first chunk hits cache with zero LLM calls
+  const repeat = await run.translateRange(id, "zh-CN", { start: 0, count: 2 })
+  assert.equal(repeat.cached, true)
+  assert.equal(calls, 1)
+
+  // Remaining chunk finishes the article and populates the full-article cache
+  const second = await run.translateRange(id, "zh-CN", { start: 2, count: 4 })
+  assert.equal(second.translatedCount, 5)
+  assert.equal(second.done, true)
+  assert.equal(second.nextStart, null)
+  assert.match(second.html, /ZH:One/)
+  assert.match(second.html, /ZH:Four/)
+  assert.equal(calls, 2)
+
+  // Full-article translation now hits full cache with zero extra calls
+  const full = await run(id, "translation", "zh-CN")
+  assert.equal(full.cached, true)
+  assert.equal(calls, 2)
+})

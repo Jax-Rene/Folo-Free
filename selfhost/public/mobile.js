@@ -9,19 +9,30 @@ let cursor
 let generation = 0
 let current
 let aiRequest
-async function request(path, method = "GET", body) {
+let translationAbort
+let translationState
+const translationChunkSize = 6
+async function request(path, method = "GET", body, signal) {
   const res = await fetch(path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   })
   if (res.status === 401) location.replace("/login")
-  if (!res.ok)
-    throw new Error(
-      res.status === 503
-        ? "请先在服务器配置 AI 密钥（GEMINI_API_KEY 或 DEEPSEEK_API_KEY）。"
-        : "请求失败，请重试。",
-    )
+  if (!res.ok) {
+    if (res.status === 503) {
+      throw new Error("请先在服务器配置 AI 密钥（GEMINI_API_KEY 或 DEEPSEEK_API_KEY）。")
+    }
+    let detail = ""
+    try {
+      const errJson = await res.json()
+      if (errJson && typeof errJson.message === "string") detail = errJson.message
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail ? `请求失败：${detail}` : "请求失败，请重试。")
+  }
   const json = await res.json()
   return json.data ?? json
 }
@@ -155,10 +166,97 @@ function resetAI(button) {
   button.setAttribute("aria-pressed", "false")
   if (button.dataset.ai === "summary") $("#abstract").textContent = ""
   else {
+    cancelTranslation()
     $("#translated-title").textContent = ""
     $("#content").innerHTML = current.item.entries.content
   }
 }
+function cancelTranslation() {
+  translationAbort?.abort()
+  translationAbort = undefined
+  translationState = undefined
+}
+async function requestTranslationChunk(start, isPrefetch = false) {
+  if (!translationState || !current || translationState.id !== current.item.entries.id) return
+  const state = translationState
+  if (state.done || state.completed.has(start) || state.inFlight.has(start)) return
+  if (!translationAbort || translationAbort.signal.aborted) {
+    translationAbort = new AbortController()
+  }
+  const signal = translationAbort.signal
+  state.inFlight.add(start)
+  if (!isPrefetch) {
+    $("output").textContent = state.total
+      ? `正在生成… (${state.translatedCount}/${state.total})`
+      : "正在生成…"
+  }
+  try {
+    const result = await request(
+      "/local/ai",
+      "POST",
+      {
+        id: state.id,
+        action: "translation",
+        language: $("#translation").value || "zh-CN",
+        provider: $("#provider")?.value || undefined,
+        start,
+        count: translationChunkSize,
+        includeTitle: true,
+      },
+      signal,
+    )
+    if (signal.aborted || translationState !== state) return
+    state.completed.add(start)
+    if (result.done) {
+      for (let i = 0; i < result.total; i += translationChunkSize) state.completed.add(i)
+    }
+    state.total = result.total
+    state.translatedCount = result.translatedCount
+    state.done = result.done
+    const scrollTop = dialog.scrollTop
+    $("#translated-title").textContent = result.title
+    // Server combines sanitized article markup with escaped plain-text translations.
+    $("#content").innerHTML = result.html
+    dialog.scrollTop = scrollTop
+    const trButton = document.querySelector("[data-ai=translation]")
+    if (trButton) trButton.setAttribute("aria-pressed", "true")
+    $("output").textContent = ""
+    if (!isPrefetch && !result.done) {
+      const nextSequential = start + translationChunkSize
+      const prefetchStart =
+        nextSequential < result.total
+          ? nextSequential
+          : result.nextStart !== null
+            ? Math.floor(result.nextStart / translationChunkSize) * translationChunkSize
+            : null
+      if (prefetchStart !== null && prefetchStart < result.total) {
+        void requestTranslationChunk(prefetchStart, true)
+      }
+    }
+  } catch (e) {
+    if (!signal.aborted && translationState === state && !isPrefetch) {
+      $("output").textContent = e.message
+    }
+  } finally {
+    state.inFlight.delete(start)
+  }
+}
+dialog.addEventListener(
+  "scroll",
+  () => {
+    if (!translationState || translationState.done || !translationState.total) return
+    const maxScroll = Math.max(1, dialog.scrollHeight - dialog.clientHeight)
+    const ratio = Math.max(0, Math.min(1, dialog.scrollTop / maxScroll))
+    const index = Math.min(translationState.total - 1, Math.floor(ratio * translationState.total))
+    const chunkStart = Math.floor(index / translationChunkSize) * translationChunkSize
+    void requestTranslationChunk(chunkStart, false)
+    const prefetchStart = chunkStart + translationChunkSize
+    if (prefetchStart < translationState.total) {
+      void requestTranslationChunk(prefetchStart, true)
+    }
+  },
+  { passive: true },
+)
 async function loadLanguages() {
   const target = current
   disableAI(true)
@@ -227,26 +325,39 @@ for (const button of aiButtons) {
   button.onclick = async () => {
     $("output").textContent = ""
     if (button.getAttribute("aria-pressed") === "true") return resetAI(button)
+    const action = button.dataset.ai
+    if (action === "translation") {
+      cancelTranslation()
+      translationState = {
+        id: current.item.entries.id,
+        completed: new Set(),
+        inFlight: new Set(),
+        total: 0,
+        translatedCount: 0,
+        done: false,
+      }
+      await requestTranslationChunk(0, false)
+      return
+    }
     aiRequest = new AbortController()
     const signal = aiRequest.signal
-    const action = button.dataset.ai
     disableAI(true)
     $("output").textContent = "正在生成…"
     try {
-      const result = await request("/local/ai", "POST", {
-        id: current.item.entries.id,
-        action,
-        language: $("#" + action).value || "zh-CN",
-        provider: $("#provider")?.value || undefined,
-      })
+      const result = await request(
+        "/local/ai",
+        "POST",
+        {
+          id: current.item.entries.id,
+          action,
+          language: $("#" + action).value || "zh-CN",
+          provider: $("#provider")?.value || undefined,
+        },
+        signal,
+      )
       if (signal.aborted) return
       $("output").textContent = ""
-      if (action === "summary") $("#abstract").textContent = result.text
-      else {
-        $("#translated-title").textContent = result.title
-        // Server combines sanitized article markup with escaped plain-text translations.
-        $("#content").innerHTML = result.html
-      }
+      $("#abstract").textContent = result.text
       button.setAttribute("aria-pressed", "true")
     } catch (e) {
       if (!signal.aborted) $("output").textContent = e.message
@@ -263,6 +374,7 @@ dialog.oncancel = (e) => {
 window.onpopstate = () => {
   if (!dialog.open) return
   aiRequest?.abort()
+  cancelTranslation()
   dialog.close()
   const { button, item } = current
   if ((filter === "unread" && item.read) || (filter === "saved" && !item.collections))

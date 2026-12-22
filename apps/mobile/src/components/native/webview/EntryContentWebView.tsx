@@ -148,13 +148,7 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
   useEffect(() => {
     // Reset the shared container height before the next entry content arrives.
     setContentHeight(Dimensions.get("window").height)
-  }, [
-    props.entryId,
-    props.showReadability,
-    props.showTranslation,
-    props.bilingualHtml,
-    setContentHeight,
-  ])
+  }, [props.entryId, props.showReadability, props.showTranslation, setContentHeight])
 
   return (
     <>
