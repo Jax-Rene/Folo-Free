@@ -32,12 +32,35 @@ export type AIResult =
       html: string
     }
 
+export type TranslationRangeOptions = {
+  start?: number
+  count?: number
+  includeTitle?: boolean
+}
+
+export type TranslationRangeResult = {
+  text: string
+  cached: boolean
+  title: string
+  html: string
+  total: number
+  translatedCount: number
+  done: boolean
+  nextStart: number | null
+}
+
 export type AIRunner = ((
   id: string,
   action: string,
   language?: string,
   provider?: AIProviderId,
 ) => Promise<AIResult>) & {
+  translateRange: (
+    id: string,
+    language?: string,
+    range?: TranslationRangeOptions,
+    provider?: AIProviderId,
+  ) => Promise<TranslationRangeResult>
   providers: AIProviderInfo[]
   isProvider: (value: unknown) => value is AIProviderId
   resolveProvider: (preferred?: string) => AIProviderId
@@ -112,6 +135,9 @@ async function completeGemini(
   action: string,
 ) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+  const generationConfig: Record<string, unknown> = {}
+  if (action === "translation") generationConfig.responseMimeType = "application/json"
+  if (/^gemini-2\.5-flash/i.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 }
   const response = await send(url, {
     method: "POST",
     redirect: "error",
@@ -120,9 +146,7 @@ async function completeGemini(
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text }] }],
-      ...(action === "translation" && {
-        generationConfig: { responseMimeType: "application/json" },
-      }),
+      ...(Object.keys(generationConfig).length > 0 && { generationConfig }),
     }),
   }).catch(() => {
     throw new Problem(502, "Gemini unavailable")
@@ -226,6 +250,171 @@ export function createAI(
     return completeDeepSeek(send, key, model, system, text, action)
   }
 
+  const MAX_PENDING = 8
+  const readPartialMap = (partialKey: string): Record<string, string> => {
+    const row = store.db.prepare("SELECT result FROM ai WHERE key=?").get(partialKey)
+    if (!row) return {}
+    try {
+      const parsed = JSON.parse(String(row.result)) as unknown
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+      const out: Record<string, string> = {}
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string") out[k] = v
+      }
+      return out
+    } catch {
+      return {}
+    }
+  }
+
+  const mergePartialMap = (
+    entryId: number,
+    cacheKey: string,
+    partialKey: string,
+    total: number,
+    updates: Record<string, string>,
+  ): Record<string, string> =>
+    store.transaction(() => {
+      const merged = { ...readPartialMap(partialKey), ...updates }
+      store.db
+        .prepare("INSERT OR REPLACE INTO ai VALUES(?,?,?)")
+        .run(partialKey, entryId, JSON.stringify(merged))
+      const allPresent = Array.from({ length: total }, (_, i) => String(i)).every(
+        (key) => typeof merged[key] === "string",
+      )
+      if (allPresent) {
+        const full = Array.from({ length: total }, (_, i) => merged[String(i)])
+        store.db.prepare("INSERT OR REPLACE INTO ai VALUES(?,?,?)").run(cacheKey, entryId, JSON.stringify(full))
+      }
+      return merged
+    })
+
+  const makeTranslationKeys = (
+    entryId: number,
+    provider: AIProviderId,
+    model: string,
+    language: string,
+    texts: string[],
+  ) => {
+    const modelTag = provider === "deepseek" ? model : `${provider}:${model}`
+    const cacheKey = hash(JSON.stringify([entryId, modelTag, language, "parallel-v1", texts]))
+    const partialKey = hash(
+      JSON.stringify([entryId, modelTag, language, "parallel-blocks-v1", texts]),
+    )
+    return { cacheKey, partialKey }
+  }
+
+  async function translateRange(
+    id: string,
+    language = "zh-CN",
+    range: TranslationRangeOptions = {},
+    requestedProvider?: AIProviderId,
+  ): Promise<TranslationRangeResult> {
+    if (!/^[a-z-]{2,24}$/i.test(language)) throw new Problem(400, "Invalid operation")
+    const provider =
+      requestedProvider && isAIProvider(requestedProvider) ? requestedProvider : resolveProvider()
+    const { model } = entries[provider]
+    const entry = store.entry(id)
+    const article = segmentArticle(entry.title, entry.content)
+    const joined = article.texts.join("\n\n")
+    if (joined.length > 120000) throw new Problem(413, "Article too long")
+    const total = article.texts.length
+    const { cacheKey, partialKey } = makeTranslationKeys(
+      entry.id,
+      provider,
+      model,
+      language,
+      article.texts,
+    )
+
+    const savedFull = store.db.prepare("SELECT result FROM ai WHERE key=?").get(cacheKey)
+    if (savedFull) {
+      const translations: string[] = JSON.parse(String(savedFull.result))
+      return {
+        text: translations.join("\n\n"),
+        cached: true,
+        ...article.render(translations, language),
+        total,
+        translatedCount: total,
+        done: true,
+        nextStart: null,
+      }
+    }
+
+    const start = Math.max(0, Math.min(range.start ?? 0, total))
+    const count = Math.max(1, Math.min(range.count ?? 6, 24))
+    const targetSet = new Set<number>()
+    if (range.includeTitle !== false && total > 0) targetSet.add(0)
+    for (let i = start; i < Math.min(total, start + count); i++) targetSet.add(i)
+    const targetIndices = [...targetSet].sort((a, b) => a - b)
+
+    const cachedMap = readPartialMap(partialKey)
+    const missingIndices = targetIndices.filter((idx) => typeof cachedMap[String(idx)] !== "string")
+    const cached = missingIndices.length === 0
+
+    if (missingIndices.length > 0) {
+      const pendingKey = `${partialKey}:${missingIndices.join(",")}`
+      let work = pending.get(pendingKey)
+      if (!work) {
+        if (pending.size >= MAX_PENDING) throw new Problem(429, "Too many AI requests")
+        work = (async () => {
+          const translated = await translateBlocks(
+            missingIndices.map((idx) => article.texts[idx]),
+            (input) => complete(provider, input, "translation", language),
+            { maxBatchChars: 3000, maxBatchItems: 24 },
+          )
+          const updates: Record<string, string> = {}
+          missingIndices.forEach((idx, pos) => {
+            updates[String(idx)] = translated[pos]
+          })
+          mergePartialMap(entry.id, cacheKey, partialKey, total, updates)
+          return ""
+        })().finally(() => pending.delete(pendingKey))
+        pending.set(pendingKey, work)
+      }
+      await work
+    }
+
+    const merged = readPartialMap(partialKey)
+    const translations = Array.from({ length: total }, (_, i) =>
+      typeof merged[String(i)] === "string" ? merged[String(i)] : null,
+    )
+    const translatedCount = translations.reduce<number>(
+      (acc, item) => (typeof item === "string" ? acc + 1 : acc),
+      0,
+    )
+    const done = translatedCount >= total
+    let nextStart: number | null = null
+    if (!done) {
+      const scanFrom = Math.min(total, start + count)
+      for (let i = scanFrom; i < total; i++) {
+        if (translations[i] === null) {
+          nextStart = i
+          break
+        }
+      }
+      if (nextStart === null) {
+        for (let i = 0; i < total; i++) {
+          if (translations[i] === null) {
+            nextStart = i
+            break
+          }
+        }
+      }
+    }
+    const rendered = article.render(translations, language)
+    return {
+      text: translations.filter((item): item is string => typeof item === "string").join("\n\n"),
+      cached,
+      title: merged["0"] ?? "",
+      html: rendered.html,
+      total,
+      translatedCount,
+      done,
+      nextStart,
+    }
+  }
+
   async function run(
     id: string,
     action: string,
@@ -245,15 +434,21 @@ export function createAI(
           entry.content.replace(/<\/(?:p|li|h\d|pre)>/gi, "\n"),
         ).replaceAll("&amp;", "&")}`
     if (text.length > 120000) throw new Problem(413, "Article too long")
-    const cacheKey = hash(
-      JSON.stringify([
-        entry.id,
-        provider === "deepseek" ? model : `${provider}:${model}`,
-        language,
-        article ? "parallel-v1" : action,
-        article?.texts ?? text,
-      ]),
-    )
+    const { cacheKey: trCacheKey, partialKey } = article
+      ? makeTranslationKeys(entry.id, provider, model, language, article.texts)
+      : {
+          cacheKey: hash(
+            JSON.stringify([
+              entry.id,
+              provider === "deepseek" ? model : `${provider}:${model}`,
+              language,
+              action,
+              text,
+            ]),
+          ),
+          partialKey: "",
+        }
+    const cacheKey = trCacheKey
     function result(value: string, cached: boolean): AIResult {
       if (!article) return { text: value, cached }
       const translations: string[] = JSON.parse(value)
@@ -267,15 +462,28 @@ export function createAI(
     if (saved) return result(String(saved.result), true)
     let work = pending.get(cacheKey)
     if (!work) {
-      if (pending.size >= 4) throw new Problem(429, "Too many AI requests")
+      if (pending.size >= MAX_PENDING) throw new Problem(429, "Too many AI requests")
       work = (async () => {
-        const output = article
-          ? JSON.stringify(
-              await translateBlocks(article.texts, (input) =>
-                complete(provider, input, action, language),
-              ),
+        if (article) {
+          const existing = readPartialMap(partialKey)
+          const missingIndices = article.texts
+            .map((_, idx) => idx)
+            .filter((idx) => typeof existing[String(idx)] !== "string")
+          const updates: Record<string, string> = {}
+          if (missingIndices.length > 0) {
+            const translated = await translateBlocks(
+              missingIndices.map((idx) => article.texts[idx]),
+              (input) => complete(provider, input, action, language),
             )
-          : await complete(provider, text, action, language)
+            missingIndices.forEach((idx, pos) => {
+              updates[String(idx)] = translated[pos]
+            })
+          }
+          const merged = mergePartialMap(entry.id, cacheKey, partialKey, article.texts.length, updates)
+          const full = article.texts.map((_, idx) => merged[String(idx)] ?? "")
+          return JSON.stringify(full)
+        }
+        const output = await complete(provider, text, action, language)
         store.db.prepare("INSERT OR REPLACE INTO ai VALUES(?,?,?)").run(cacheKey, entry.id, output)
         return output
       })().finally(() => pending.delete(cacheKey))
@@ -285,6 +493,7 @@ export function createAI(
   }
 
   return Object.assign(run, {
+    translateRange,
     providers,
     isProvider: isAIProvider,
     resolveProvider,

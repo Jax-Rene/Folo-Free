@@ -86,6 +86,10 @@ struct AIResponse: Decodable, Equatable, Sendable {
   let cached: Bool
   let title: String?
   let html: String?
+  let total: Int?
+  let translatedCount: Int?
+  let done: Bool?
+  let nextStart: Int?
 }
 
 struct OPMLOutline: Decodable, Equatable, Sendable {
@@ -459,7 +463,10 @@ final class Reader {
     entryId: String,
     action: String,
     language: String,
-    provider: String? = nil
+    provider: String? = nil,
+    start: Int? = nil,
+    count: Int? = nil,
+    includeTitle: Bool? = nil
   ) async throws -> AIResponse {
     var payload: [String: Any] = [
       "entryId": entryId,
@@ -468,6 +475,15 @@ final class Reader {
     ]
     if let provider, !provider.isEmpty {
       payload["provider"] = provider
+    }
+    if let start {
+      payload["start"] = start
+    }
+    if let count {
+      payload["count"] = count
+    }
+    if let includeTitle {
+      payload["includeTitle"] = includeTitle
     }
     let (data, _) = try await request(
       "/local/ai",

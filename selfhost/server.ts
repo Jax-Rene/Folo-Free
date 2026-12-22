@@ -5,6 +5,7 @@ import { createServer } from "node:http"
 
 import { extname, resolve, sep } from "pathe"
 
+import type { TranslationRangeOptions } from "./ai.ts"
 import { createAI, isAIProvider } from "./ai.ts"
 import { androidUpdate, sendAndroidUpdate } from "./android-update.ts"
 import type { Outline } from "./feeds.ts"
@@ -343,6 +344,25 @@ export function createApp(store: Store, config: Config) {
       })
       return data({ successfulItems, conflictItems, parsedErrorItems })
     }
+    const parseTranslationRange = (body: Record<string, unknown>): TranslationRangeOptions | null => {
+      if (body.start === undefined && body.count === undefined) return null
+      const start = body.start === undefined ? 0 : body.start
+      const count = body.count === undefined ? 6 : body.count
+      const includeTitle = body.includeTitle
+      if (
+        typeof start !== "number" ||
+        !Number.isInteger(start) ||
+        start < 0 ||
+        typeof count !== "number" ||
+        !Number.isInteger(count) ||
+        count < 1 ||
+        count > 24 ||
+        (includeTitle !== undefined && typeof includeTitle !== "boolean")
+      ) {
+        throw new Problem(400, "Invalid translation range")
+      }
+      return { start, count, ...(includeTitle !== undefined && { includeTitle }) }
+    }
     const localImages = (html: string) => html.replaceAll('src="/media/', `src="${expected}/media/`)
     const b: Record<string, unknown> = raw.length ? JSON.parse(raw.toString()) : {}
     if (!b || typeof b !== "object" || Array.isArray(b))
@@ -359,6 +379,21 @@ export function createApp(store: Store, config: Config) {
         !["content", "readabilityContent"].includes(params.target ?? "content")
       )
         throw new Problem(400, "Invalid reader AI request")
+      if (!summary) {
+        const range = parseTranslationRange(b)
+        if (range) {
+          const result = await ai.translateRange(id, language, range, activeProvider())
+          return data({
+            title: result.title,
+            html: localImages(result.html),
+            total: result.total,
+            translatedCount: result.translatedCount,
+            done: result.done,
+            nextStart: result.nextStart,
+            cached: result.cached,
+          })
+        }
+      }
       // Both SDK targets use the stored article and the web reader's per-language cache.
       const result = await ai(id, summary ? "summary" : "translation", language, activeProvider())
       return data(
@@ -556,12 +591,20 @@ export function createApp(store: Store, config: Config) {
         const requested = b.provider === undefined ? undefined : str(b.provider)
         if (requested !== undefined && !isAIProvider(requested))
           throw new Problem(400, "Invalid AI provider")
-        const result = await ai(
-          id,
-          str(b.action),
-          str(b.language) || "zh-CN",
-          requested ?? activeProvider(),
-        )
+        const action = str(b.action)
+        if (action === "translation") {
+          const range = parseTranslationRange(b)
+          if (range) {
+            const result = await ai.translateRange(
+              id,
+              str(b.language) || "zh-CN",
+              range,
+              requested ?? activeProvider(),
+            )
+            return json({ ...result, html: localImages(result.html) })
+          }
+        }
+        const result = await ai(id, action, str(b.language) || "zh-CN", requested ?? activeProvider())
         return json("html" in result ? { ...result, html: localImages(result.html) } : result)
       }
       default:
