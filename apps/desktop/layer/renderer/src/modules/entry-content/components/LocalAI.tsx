@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { useActionLanguage } from "~/atoms/settings/general"
@@ -12,7 +12,18 @@ type Settings = {
   providers?: AIProviderInfo[]
 }
 type SettingsChange = { action: Action; language: string } | { provider: string }
+type TranslationRangeResult = {
+  title: string
+  html: string
+  cached: boolean
+  total: number
+  translatedCount: number
+  done: boolean
+  nextStart: number | null
+}
 export type BilingualArticle = { id: string; title: string; html: string }
+
+const CHUNK_SIZE = 6
 
 async function settings(change?: SettingsChange): Promise<Settings> {
   const response = await fetch(
@@ -28,6 +39,27 @@ async function settings(change?: SettingsChange): Promise<Settings> {
   return response.json()
 }
 
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const json = (await response.json()) as { message?: unknown }
+    return typeof json.message === "string" ? json.message : ""
+  } catch {
+    return ""
+  }
+}
+
+function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
+  let current = node?.parentElement ?? null
+  while (current) {
+    const style = window.getComputedStyle(current)
+    if (/auto|scroll/.test(style.overflowY) && current.scrollHeight > current.clientHeight) {
+      return current
+    }
+    current = current.parentElement
+  }
+  return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null
+}
+
 export function LocalAI({
   entryId,
   onTranslation,
@@ -37,14 +69,51 @@ export function LocalAI({
 }) {
   const { t } = useTranslation()
   const fallback = useActionLanguage()
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const requestRef = useRef<AbortController | undefined>(undefined)
-  useEffect(() => () => requestRef.current?.abort(), [])
+  const translationAbortRef = useRef<AbortController | undefined>(undefined)
+  const completedChunksRef = useRef<Set<number>>(new Set())
+  const inFlightChunksRef = useRef<Set<number>>(new Set())
+  const sessionRef = useRef(0)
+  const progressRef = useRef<{ total: number; translatedCount: number; done: boolean } | null>(null)
+  const onTranslationRef = useRef(onTranslation)
+
+  useEffect(() => {
+    onTranslationRef.current = onTranslation
+  }, [onTranslation])
+
   const [config, setConfig] = useState<Settings>()
   const [summary, setSummary] = useState("")
   const [translated, setTranslated] = useState(false)
+  const [progress, setProgress] = useState<{
+    total: number
+    translatedCount: number
+    done: boolean
+  } | null>(null)
   const [error, setError] = useState("")
   const [cached, setCached] = useState(false)
   const [busy, setBusy] = useState<Action | "saving">()
+
+  useEffect(() => {
+    progressRef.current = progress
+  }, [progress])
+
+  const cancelTranslation = useCallback(() => {
+    sessionRef.current += 1
+    translationAbortRef.current?.abort()
+    translationAbortRef.current = undefined
+    completedChunksRef.current.clear()
+    inFlightChunksRef.current.clear()
+    progressRef.current = null
+    setProgress(null)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      requestRef.current?.abort()
+      translationAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     let current = true
@@ -66,8 +135,9 @@ export function LocalAI({
     setError("")
     if (action === "summary") setSummary("")
     else {
+      cancelTranslation()
       setTranslated(false)
-      onTranslation()
+      onTranslationRef.current()
     }
   }
   const change = async (action: Action, language: string) => {
@@ -95,8 +165,143 @@ export function LocalAI({
       setBusy(undefined)
     }
   }
+
+  const requestChunk = useCallback(
+    async (start: number, { isPrefetch = false }: { isPrefetch?: boolean } = {}) => {
+      if (!config) return
+      if (completedChunksRef.current.has(start) || inFlightChunksRef.current.has(start)) return
+      if (progressRef.current?.done) return
+
+      const currentSession = sessionRef.current
+      if (!translationAbortRef.current || translationAbortRef.current.signal.aborted) {
+        translationAbortRef.current = new AbortController()
+      }
+      const { signal } = translationAbortRef.current
+
+      inFlightChunksRef.current.add(start)
+      if (!isPrefetch) {
+        setError("")
+        setBusy("translation")
+      }
+
+      try {
+        const language = config.preferences.translation || fallback
+        const response = await fetch("/local/ai", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: entryId,
+            action: "translation",
+            language,
+            provider: config.provider,
+            start,
+            count: CHUNK_SIZE,
+            includeTitle: true,
+          }),
+        })
+        if (response.status === 401) {
+          window.location.assign("/login")
+          return
+        }
+        if (!response.ok) {
+          if (signal.aborted || sessionRef.current !== currentSession) return
+          if (!isPrefetch || !progressRef.current) {
+            if (response.status === 503) setError(t("local_ai_setup"))
+            else {
+              const detail = await readErrorMessage(response)
+              setError(detail ? `${t("local_ai_error")} (${detail})` : t("local_ai_error"))
+            }
+          }
+          return
+        }
+        const result = (await response.json()) as TranslationRangeResult
+        if (signal.aborted || sessionRef.current !== currentSession) return
+
+        completedChunksRef.current.add(start)
+        if (result.done) {
+          for (let i = 0; i < result.total; i += CHUNK_SIZE) {
+            completedChunksRef.current.add(i)
+          }
+        }
+        const nextProgress = {
+          total: result.total,
+          translatedCount: result.translatedCount,
+          done: result.done,
+        }
+        progressRef.current = nextProgress
+        setProgress(nextProgress)
+        onTranslationRef.current({ id: entryId, html: result.html, title: result.title })
+        setTranslated(true)
+        if (start === 0) setCached(result.cached)
+
+        if (!isPrefetch && !result.done) {
+          const nextSequential = start + CHUNK_SIZE
+          const prefetchTarget =
+            nextSequential < result.total
+              ? nextSequential
+              : result.nextStart !== null
+                ? Math.floor(result.nextStart / CHUNK_SIZE) * CHUNK_SIZE
+                : null
+          if (
+            prefetchTarget !== null &&
+            prefetchTarget < result.total &&
+            !completedChunksRef.current.has(prefetchTarget) &&
+            !inFlightChunksRef.current.has(prefetchTarget)
+          ) {
+            void requestChunk(prefetchTarget, { isPrefetch: true })
+          }
+        }
+      } catch {
+        if (!signal.aborted && sessionRef.current === currentSession && !isPrefetch) {
+          setError(t("local_ai_error"))
+        }
+      } finally {
+        inFlightChunksRef.current.delete(start)
+        if (sessionRef.current === currentSession && inFlightChunksRef.current.size === 0) {
+          setBusy((prev) => (prev === "translation" ? undefined : prev))
+        }
+      }
+    },
+    [config, entryId, fallback, t],
+  )
+
+  useEffect(() => {
+    if (!translated || !progress || progress.done || progress.total <= 0) return
+    let ticking = false
+    const handleScroll = () => {
+      if (ticking) return
+      ticking = true
+      window.requestAnimationFrame(() => {
+        ticking = false
+        const current = progressRef.current
+        if (!current || current.done || current.total <= 0) return
+        const scroller = findScrollContainer(rootRef.current)
+        if (!scroller) return
+        const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight)
+        const ratio = Math.max(0, Math.min(1, scroller.scrollTop / maxScroll))
+        const targetIndex = Math.min(current.total - 1, Math.floor(ratio * current.total))
+        const chunkStart = Math.floor(targetIndex / CHUNK_SIZE) * CHUNK_SIZE
+        void requestChunk(chunkStart)
+        const prefetchStart = chunkStart + CHUNK_SIZE
+        if (prefetchStart < current.total) {
+          void requestChunk(prefetchStart, { isPrefetch: true })
+        }
+      })
+    }
+    document.addEventListener("scroll", handleScroll, { passive: true, capture: true })
+    return () => {
+      document.removeEventListener("scroll", handleScroll, true)
+    }
+  }, [progress, requestChunk, translated])
+
   const run = async (action: Action) => {
     if (active(action)) return clear(action)
+    if (action === "translation") {
+      setCached(false)
+      void requestChunk(0)
+      return
+    }
     setError("")
     setCached(false)
     setBusy(action)
@@ -114,26 +319,26 @@ export function LocalAI({
         return
       }
       if (!response.ok) {
-        setError(response.status === 503 ? t("local_ai_setup") : t("local_ai_error"))
+        if (response.status === 503) setError(t("local_ai_setup"))
+        else {
+          const detail = await readErrorMessage(response)
+          setError(detail ? `${t("local_ai_error")} (${detail})` : t("local_ai_error"))
+        }
         return
       }
       const result = await response.json()
       if (requestRef.current.signal.aborted) return
-      if (action === "summary") setSummary(result.text)
-      else {
-        onTranslation({ id: entryId, html: result.html, title: result.title })
-        setTranslated(true)
-      }
+      setSummary(result.text)
       setCached(result.cached)
     } catch {
-      setError(t("local_ai_error"))
+      if (!requestRef.current?.signal.aborted) setError(t("local_ai_error"))
     } finally {
       setBusy(undefined)
     }
   }
 
   return (
-    <div className="my-5 print:hidden">
+    <div ref={rootRef} className="my-5 print:hidden">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {(["summary", "translation"] as const).map((action) => {
           const selected = config?.preferences[action] || ""
@@ -213,6 +418,11 @@ export function LocalAI({
             </select>
           </label>
         ) : null}
+        {progress && !progress.done && translated && (
+          <span className="ml-1 text-xs text-text-tertiary">
+            {progress.translatedCount}/{progress.total}
+          </span>
+        )}
         {cached && (
           <span className="ml-1 text-xs text-text-tertiary">{t("local_cached")}</span>
         )}
@@ -228,7 +438,9 @@ export function LocalAI({
       )}
       {busy && busy !== "saving" && (
         <div role="status" className="mt-3 text-sm text-text-secondary">
-          {t("local_working")}
+          {busy === "translation" && progress && !progress.done
+            ? `${t("local_working")} (${progress.translatedCount}/${progress.total})`
+            : t("local_working")}
         </div>
       )}
       {summary && (

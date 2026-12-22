@@ -91,12 +91,18 @@ struct ArticleRendererView: View {
                     emptyContentView(row)
                   } else {
                     VStack(alignment: .leading, spacing: max(12, settings.lineSpacing + 6)) {
-                      ForEach(parsed.blocks) { block in
+                      ForEach(Array(parsed.blocks.enumerated()), id: \.element.id) { index, block in
                         ArticleBlockView(
                           block: block,
                           settings: settings,
                           imageCache: store.imageCache,
-                          onInspectImage: { store.lightboxImage = $0 })
+                          onInspectImage: { store.lightboxImage = $0 }
+                        )
+                        .onAppear {
+                          store.ensureTranslationVisible(
+                            blockIndex: index,
+                            totalBlocks: parsed.blocks.count)
+                        }
                       }
                     }
                   }
@@ -428,6 +434,16 @@ struct ArticleRendererView: View {
             }
             Text(activeTranslation != nil ? "收起译文" : "对照翻译")
               .lineLimit(1)
+            if let prog = store.translationProgress[store.translationKey(entryId: row.id)],
+              !prog.done,
+              prog.total > 0,
+              store.visibleTranslations.contains(row.id)
+            {
+              Text("\(prog.translated)/\(prog.total)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
           }
           .padding(.horizontal, 8)
           .padding(.vertical, 4)

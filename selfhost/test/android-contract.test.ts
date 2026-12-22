@@ -229,6 +229,22 @@ for (const nativeReader of [false, true]) {
       }
       assert.equal((await request(writer, translate, "POST", { language: "ja" })).status, 400)
       assert.equal((await request(writer, translate, "POST", { id, language: "ja" })).status, 503)
+      for (const invalidRange of [
+        { start: -1, count: 2 },
+        { start: 0, count: 0 },
+        { start: 0, count: 25 },
+        { start: "0", count: 2 },
+      ]) {
+        assert.equal(
+          (await request(writer, translate, "POST", { id, language: "ja", ...invalidRange })).status,
+          400,
+        )
+      }
+      assert.equal(
+        (await request(writer, translate, "POST", { id, language: "ja", start: 0, count: 2 }))
+          .status,
+        503,
+      )
       assert.equal(
         (await request(writer, languages, "PATCH", { ...change, language: "xx" })).status,
         400,
