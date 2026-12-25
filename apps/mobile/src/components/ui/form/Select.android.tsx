@@ -27,6 +27,9 @@ interface SelectProps<T> {
   wrapperStyle?: StyleProp<ViewStyle>
   label?: string
   disabled?: boolean
+  triggerTestID?: string
+  autoWidth?: boolean
+  textClassName?: string
 }
 export function Select<T>({
   options,
@@ -37,6 +40,9 @@ export function Select<T>({
   wrapperStyle,
   label,
   disabled,
+  triggerTestID,
+  autoWidth = false,
+  textClassName,
 }: SelectProps<T>) {
   const { t } = useTranslation()
   const grayColor = useColor("gray")
@@ -103,27 +109,34 @@ export function Select<T>({
   )
   const Trigger = (
     <Pressable
+      testID={triggerTestID}
       // grow rather than flex-1, as on iOS: in a view without a set height, such as the wrapper of a
       // paid setting, Yoga kept the zero flex basis of flex-1 once the window resized and the value
       // disappeared
       className={cn(
-        "min-w-24 shrink grow flex-row items-center rounded-lg pl-3",
+        autoWidth
+          ? "shrink flex-row items-center rounded-lg pl-3"
+          : "min-w-24 shrink grow flex-row items-center rounded-lg pl-3",
         disabled ? "opacity-50" : "",
         wrapperClassName,
       )}
-      hitSlop={30}
+      hitSlop={autoWidth ? 0 : 30}
       onPress={showOptions}
       disabled={disabled}
       style={wrapperStyle}
     >
       <Text
-        className={cn("flex-1 text-right font-semibold", disabled ? "text-gray" : "text-accent")}
+        className={cn(
+          autoWidth ? "shrink font-semibold" : "flex-1 text-right font-semibold",
+          disabled ? "text-gray" : "text-accent",
+          textClassName,
+        )}
         ellipsizeMode="tail"
         numberOfLines={1}
       >
         {displayValue || selectedOption?.label || t("select.placeholder")}
       </Text>
-      <View className="ml-auto shrink-0 pl-1">
+      <View className={cn("shrink-0 pl-1", !autoWidth && "ml-auto")}>
         <MingcuteDownLineIcon color={disabled ? grayColor : accentColor} height={18} width={18} />
       </View>
     </Pressable>

@@ -7,6 +7,8 @@ import { measure, runOnJS, runOnUI, useAnimatedRef } from "react-native-reanimat
 
 import { PowerIcon } from "@/src/icons/power"
 import { User4CuteFiIcon } from "@/src/icons/user_4_cute_fi"
+import { isSelfhostLocalIconPath } from "@/src/lib/image-source"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { accentColor } from "@/src/theme/colors"
 
 import { Image } from "../image/Image"
@@ -32,23 +34,24 @@ export const UserAvatar = ({
 }: UserAvatarProps) => {
   const { openLightbox } = useLightboxControls()
   const aviRef = useAnimatedRef<ExpoImage>()
+  const effectiveImage = isSelfhostQA && isSelfhostLocalIconPath(image) ? null : image
   const [hasError, setHasError] = useState(false)
   useEffect(() => {
     setHasError(false)
-  }, [image])
+  }, [effectiveImage])
   const onPreview = useCallback(() => {
     runOnUI(() => {
       "worklet"
 
-      if (!image || hasError) {
+      if (!effectiveImage || hasError) {
         return
       }
       const rect = measure(aviRef)
       runOnJS(openLightbox)({
         images: [
           {
-            uri: image,
-            thumbUri: image,
+            uri: effectiveImage,
+            thumbUri: effectiveImage,
             thumbDimensions: null,
             thumbRect: rect,
             dimensions: rect
@@ -63,7 +66,7 @@ export const UserAvatar = ({
         index: 0,
       })
     })()
-  }, [aviRef, hasError, image, openLightbox])
+  }, [aviRef, effectiveImage, hasError, openLightbox])
   const avatarBadge =
     role && role !== UserRole.Free && role !== UserRole.Trial ? (
       <View
@@ -76,7 +79,7 @@ export const UserAvatar = ({
         <PowerIcon color={accentColor} width={size / 3} height={size / 3} />
       </View>
     ) : null
-  if (!image || hasError) {
+  if (!effectiveImage || hasError) {
     return (
       <View
         // Without a fill, as while signed out, this view is flattened away. Android creates it with
@@ -116,7 +119,7 @@ export const UserAvatar = ({
       <Image
         ref={aviRef}
         source={{
-          uri: image,
+          uri: effectiveImage,
         }}
         className={cn("rounded-full", className)}
         style={{
