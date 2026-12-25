@@ -299,7 +299,9 @@ export const SelfhostAI = ({
     label: item.configured ? item.label : `${item.label} (未配置)`,
   }))
   const activeProviderLabel =
-    config?.providers?.find((item) => item.id === config.provider)?.label ?? config?.provider ?? "AI"
+    config?.providers?.find((item) => item.id === config.provider)?.label ??
+    config?.provider ??
+    "AI"
   const busy = !ready || save.isPending
 
   const retryTranslation = () => {
@@ -348,7 +350,7 @@ export const SelfhostAI = ({
                 key={save.isError ? "retry" : "select"}
                 triggerTestID={`reader-${action}-language`}
                 autoWidth
-                wrapperClassName="h-11 max-w-[108px] px-2"
+                wrapperClassName="h-11 max-w-[120px] px-2"
                 textClassName="text-sm"
                 value={language}
                 displayValue={config?.languages[language || fallback] ?? "…"}
