@@ -321,7 +321,7 @@ export const SelfhostAI = ({
           return (
             <View
               key={action}
-              className="grow basis-[150px] flex-row items-center justify-between rounded-xl bg-quaternary-system-fill"
+              className="grow basis-[150px] flex-row items-center overflow-hidden rounded-xl bg-quaternary-system-fill"
             >
               <Pressable
                 testID={`reader-${action}`}
@@ -329,21 +329,27 @@ export const SelfhostAI = ({
                 accessibilityState={{ selected: active, disabled: busy }}
                 disabled={busy}
                 className={cn(
-                  "min-h-11 grow items-center justify-center rounded-xl px-2",
+                  "min-h-11 min-w-[56px] flex-1 items-center justify-center px-2.5",
                   active && "bg-accent/10",
                 )}
                 onPress={() =>
                   isSummary ? setSummaryOverride(!active) : setShowTranslation(!active)
                 }
               >
-                <Text className={cn("text-sm font-semibold text-label", active && "text-accent")}>
+                <Text
+                  className={cn("text-sm font-semibold text-label", active && "text-accent")}
+                  numberOfLines={1}
+                >
                   {isSummary ? t("ai.summary") : active ? t("ai.original") : t("ai.translate")}
                 </Text>
               </Pressable>
+              <View className="h-5 w-px shrink-0 bg-opaque-separator/40" />
               <Select
                 key={save.isError ? "retry" : "select"}
                 triggerTestID={`reader-${action}-language`}
-                wrapperClassName="h-11 w-24 pl-1 pr-1"
+                autoWidth
+                wrapperClassName="h-11 max-w-[108px] px-2"
+                textClassName="text-sm"
                 value={language}
                 displayValue={config?.languages[language || fallback] ?? "…"}
                 options={options}
@@ -360,7 +366,9 @@ export const SelfhostAI = ({
             <Select
               key={save.isError ? "provider-retry" : "provider-select"}
               triggerTestID="reader-ai-provider"
-              wrapperClassName="h-11 min-w-24 pl-3 pr-2"
+              autoWidth
+              wrapperClassName="h-11 max-w-52 px-3"
+              textClassName="text-sm"
               value={provider}
               displayValue={activeProviderLabel}
               options={providerOptions}

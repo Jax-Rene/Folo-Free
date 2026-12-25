@@ -25,6 +25,8 @@ interface SelectProps<T> {
   label?: string
   disabled?: boolean
   triggerTestID?: string
+  autoWidth?: boolean
+  textClassName?: string
 }
 export function Select<T>({
   options,
@@ -36,6 +38,8 @@ export function Select<T>({
   label,
   disabled,
   triggerTestID,
+  autoWidth = false,
+  textClassName,
 }: SelectProps<T>) {
   const { t } = useTranslation()
   const [currentValue, setCurrentValue] = useState(() => value)
@@ -57,20 +61,28 @@ export function Select<T>({
           // grow rather than flex-1: the menu wraps it in a view without a set height, where Yoga
           // kept the zero flex basis of flex-1 once the window resized and the value disappeared
           className={cn(
-            "min-w-24 shrink grow flex-row items-center rounded-lg pl-3",
+            autoWidth
+              ? "shrink flex-row items-center rounded-lg pl-3"
+              : "min-w-24 shrink grow flex-row items-center rounded-lg pl-3",
             disabled && "opacity-50",
             wrapperClassName,
           )}
           style={wrapperStyle}
         >
           <Text
-            className={cn("flex-1 text-right font-semibold text-accent", disabled && "text-gray")}
+            className={cn(
+              autoWidth
+                ? "shrink font-semibold text-accent"
+                : "flex-1 text-right font-semibold text-accent",
+              disabled && "text-gray",
+              textClassName,
+            )}
             ellipsizeMode="tail"
             numberOfLines={1}
           >
             {displayValue || valueToLabelMap.get(currentValue) || t("select.placeholder")}
           </Text>
-          <View className="ml-auto shrink-0 pl-1">
+          <View className={cn("shrink-0 pl-1", !autoWidth && "ml-auto")}>
             <MingcuteDownLineIcon
               color={disabled ? grayColor : accentColor}
               height={18}

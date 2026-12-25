@@ -92,4 +92,18 @@ describe("style elements", () => {
     expect(entry.querySelector("img")).toBeNull()
     expect(entry.querySelector("[onerror]")).toBeNull()
   })
+
+  test("wraps tables in a horizontally scrollable container without squeezing columns", async () => {
+    const entry = await renderEntry(
+      "<table><thead><tr><th>Skill</th><th>Description</th></tr></thead><tbody><tr><td><code>gemini-api-dev</code></td><td>Guidance for Gemini API development</td></tr></tbody></table>",
+    )
+    const table = entry.querySelector("table")
+    const wrapper = table?.parentElement
+
+    expect(wrapper?.classList.contains("w-full")).toBe(true)
+    expect(wrapper?.classList.contains("overflow-x-auto")).toBe(true)
+    expect(table?.classList.contains("w-max")).toBe(true)
+    expect(table?.classList.contains("min-w-full")).toBe(true)
+    expect(table?.classList.contains("w-full")).toBe(false)
+  })
 })

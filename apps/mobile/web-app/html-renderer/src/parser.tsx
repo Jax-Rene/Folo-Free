@@ -180,7 +180,7 @@ export const parseHtml = (
 
           createElement("table", {
             ...props,
-            className: "w-full my-0",
+            className: "my-0 w-max min-w-full",
           }),
         ),
       video: ({ node, ...props }) =>
