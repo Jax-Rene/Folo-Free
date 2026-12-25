@@ -1,6 +1,8 @@
 import { getUrlIcon } from "@follow/utils/utils"
 
 import type { FeedIconFeed } from "../components/ui/icon/feed-icon"
+import { isSelfhostLocalIconPath, resolveSelfhostSiteFavicon } from "./image-source"
+import { isSelfhostQA } from "./selfhost-config"
 
 /**
  * get feed icon source
@@ -10,6 +12,13 @@ export const getFeedIconSource = (
   siteUrl?: string,
   fallback = false,
 ): string | undefined => {
+  if (isSelfhostQA) {
+    if (feed?.image && !isSelfhostLocalIconPath(feed.image)) {
+      return feed.image
+    }
+    return resolveSelfhostSiteFavicon(siteUrl || feed?.siteUrl || feed?.url)
+  }
+
   switch (true) {
     case !feed && !!siteUrl: {
       const [src] = getFeedIconSrc(siteUrl, fallback)
