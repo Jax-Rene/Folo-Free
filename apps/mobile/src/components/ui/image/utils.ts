@@ -9,6 +9,8 @@ import { t } from "i18next"
 import { useCallback } from "react"
 import { Image } from "react-native"
 
+import { getSyncCookieHeader } from "@/src/lib/auth"
+import { isSameOriginAsApi, resolveImageUri } from "@/src/lib/image-source"
 import { isAndroid, isNative } from "@/src/lib/platform"
 import { proxyEnv } from "@/src/lib/proxy-env"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
@@ -50,17 +52,27 @@ export const getAllSources = (
     return [undefined, undefined] as const
   }
 
-  // Now TypeScript knows source has a uri property
-  source.uri = source.uri.replace("http://", "https://")
+  const resolvedUri = resolveImageUri(source.uri, proxyEnv.API_URL, isSelfhostQA)
+  const headers: Record<string, string> = {
+    ...buildSafeHeaders({ url: resolvedUri }),
+    ...source.headers,
+  }
+  if (isSelfhostQA && isSameOriginAsApi(resolvedUri, proxyEnv.API_URL)) {
+    const hasCookieHeader = Object.keys(headers).some((key) => key.toLowerCase() === "cookie")
+    if (!hasCookieHeader) {
+      const cookie = getSyncCookieHeader()
+      if (cookie) {
+        headers.cookie = cookie
+      }
+    }
+  }
 
   const safeSource: ImageProps["source"] = {
     width: proxy?.width,
     height: proxy?.height,
     ...source,
-    headers: {
-      ...buildSafeHeaders({ url: source.uri }),
-      ...source.headers,
-    },
+    uri: resolvedUri,
+    headers,
   }
 
   // Never forward the configured server URL to an upstream image proxy.
@@ -69,7 +81,7 @@ export const getAllSources = (
   }
 
   const [primaryUri, fallbackUri] = getImageLoadUrls({
-    url: source.uri,
+    url: resolvedUri,
     width: proxy?.width ? proxy?.width * 3 : undefined,
     height: proxy?.height ? proxy?.height * 3 : undefined,
     canUseProxy,

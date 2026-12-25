@@ -86,7 +86,7 @@ export const hasAuthSessionChanged = (
   return Array.from(sessionCookieNames).some((name) => previous[name]?.value !== next[name]?.value)
 }
 
-const getCookieHeaderFromStoredCookie = (cookie: string) =>
+export const getCookieHeaderFromStoredCookie = (cookie: string) =>
   Object.entries(parseStoredCookie(cookie)).reduce((acc, [key, value]) => {
     if (value.expires && new Date(value.expires) < new Date()) {
       return acc

@@ -40,6 +40,9 @@ export const Image = ({
     () => getAllSources(source, proxy, canUseProxy),
     [source, proxy, canUseProxy],
   )
+  const hasDistinctFallback = Boolean(
+    fallbackSource && primarySource && fallbackSource.uri !== primarySource.uri,
+  )
 
   // Lists recycle rows for other items, so the load state follows the image it belongs to
   const [isFallback, setIsFallback] = useRecyclingState(false, [source?.uri])
@@ -48,6 +51,7 @@ export const Image = ({
     (e: ImageErrorEventData) => {
       if (
         isFallback ||
+        !hasDistinctFallback ||
         e.error === "Downloaded image has 0 pixels" ||
         source?.uri?.endsWith(".svg")
       ) {
@@ -58,7 +62,7 @@ export const Image = ({
         setIsFallback(true, true)
       }
     },
-    [isFallback, rest, source?.uri],
+    [hasDistinctFallback, isFallback, rest, source?.uri],
   )
 
   const [isLoading, setIsLoading] = useRecyclingState(true, [source?.uri])

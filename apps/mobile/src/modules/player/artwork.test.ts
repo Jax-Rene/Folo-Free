@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import type { FeedIconFeed } from "../../components/ui/icon/feed-icon"
 
+vi.mock("../../lib/selfhost-config", () => ({ isSelfhostQA: false }))
+
 let getEntryArtwork: typeof import("./artwork").getEntryArtwork
 
 beforeAll(async () => {

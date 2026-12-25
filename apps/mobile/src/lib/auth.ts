@@ -19,6 +19,7 @@ import DeviceInfo from "react-native-device-info"
 import {
   createMobileAuthCookieSyncPlugin,
   createSessionAwareAuthCookieStorage,
+  getCookieHeaderFromStoredCookie,
 } from "./auth-cookie-sync"
 import { getClientId, getSessionId } from "./client-session"
 import { scheduleLocalDataReset } from "./local-data-reset"
@@ -42,6 +43,11 @@ const sessionCookieRefreshIntervalSeconds = 60 * 60 * 12
 
 let authStateRevision = 0
 let lastAuthStateChangeAt = 0
+let cachedCookieHeader: { value: string; at: number } | null = null
+const COOKIE_HEADER_CACHE_TTL_MS = 30_000
+const clearCachedCookieHeader = () => {
+  cachedCookieHeader = null
+}
 /**
  * Set while signing out, which ends in a reload with an empty database. The session's queries
  * are not loaded again before it: without the session the server would only refuse them.
@@ -88,6 +94,10 @@ const secureAuthCookieStorage = {
       return
     }
 
+    if (key.startsWith(cookieKey)) {
+      clearCachedCookieHeader()
+    }
+
     if (key === cookieKey) {
       if (__DEV__) {
         const env = getEnvProfile()
@@ -120,6 +130,10 @@ const secureAuthCookieStorage = {
       return
     }
 
+    if (key.startsWith(cookieKey)) {
+      clearCachedCookieHeader()
+    }
+
     if (key === cookieKey) {
       if (__DEV__) {
         const env = getEnvProfile()
@@ -133,6 +147,7 @@ const authCookieStorage = createSessionAwareAuthCookieStorage({
   cookieKey,
   storage: secureAuthCookieStorage,
   onSessionChange() {
+    clearCachedCookieHeader()
     bumpAuthStateRevision()
     // Whose session it is stays unknown until the session endpoint answers, so queued changes
     // are not sent with it before.
@@ -145,6 +160,20 @@ const authCookieStorage = createSessionAwareAuthCookieStorage({
 // Share Better Auth's write queue and recoverable UTF-8 chunk storage with its
 // Expo plugin so a two-factor cookie update cannot race a session refresh.
 const expoCookieStorage = storageAdapter(authCookieStorage)
+
+export const getSyncCookieHeader = (): string => {
+  if (cachedCookieHeader && Date.now() - cachedCookieHeader.at < COOKIE_HEADER_CACHE_TTL_MS) {
+    return cachedCookieHeader.value
+  }
+  try {
+    const raw = expoCookieStorage.getItem(cookieKey)
+    const value = getCookieHeaderFromStoredCookie(raw || "{}")
+    cachedCookieHeader = { value, at: Date.now() }
+    return value
+  } catch {
+    return ""
+  }
+}
 
 const plugins = [
   ...baseAuthPlugins,
