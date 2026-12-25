@@ -13,6 +13,30 @@ article span[lang][dir="auto"] {
   line-height: 1.7;
 }
 
+article table {
+  width: max-content;
+  min-width: 100%;
+}
+
+article th,
+article td {
+  min-width: 7rem;
+  max-width: 18rem;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+article th:first-child,
+article td:first-child {
+  max-width: 14rem;
+}
+
+article th code,
+article td code {
+  white-space: nowrap;
+}
+
 /* Reader text color presets, values are provided inline by the native bridge. */
 .reader-text-color {
   --tw-prose-body: var(--reader-body-light);
