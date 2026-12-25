@@ -1,8 +1,11 @@
 import type { FeedViewType } from "@follow/constants"
 import type { FeedSchema } from "@follow/database/schemas/types"
 import { cn } from "@follow/utils"
+import { useRecyclingState } from "@shopify/flash-list"
+import type { ImageLoadEventData } from "expo-image"
 import type { ReactNode } from "react"
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo } from "react"
+import { StyleSheet, View } from "react-native"
 
 import { getFeedIconSource } from "@/src/lib/image"
 
@@ -39,14 +42,31 @@ export function FeedIcon({
   fallback,
   fallbackElement,
   siteUrl,
+  onLoad,
+  onError,
   ...props
 }: FeedIconProps & ImageProps) {
-  const [isError, setIsError] = useState(false)
   const src = useMemo(() => {
     return getFeedIconSource(feed, siteUrl, fallback)
   }, [fallback, feed, siteUrl])
 
-  const handleError = useCallback(() => setIsError(true), [])
+  const [isError, setIsError] = useRecyclingState(false, [src])
+  const [isLoaded, setIsLoaded] = useRecyclingState(false, [src])
+
+  const handleError = useCallback(
+    (e: Parameters<NonNullable<ImageProps["onError"]>>[0]) => {
+      setIsError(true, true)
+      onError?.(e)
+    },
+    [onError, setIsError],
+  )
+  const handleLoad = useCallback(
+    (e: ImageLoadEventData) => {
+      setIsLoaded(true, true)
+      onLoad?.(e)
+    },
+    [onLoad, setIsLoaded],
+  )
 
   if (!src || isError) {
     return (
@@ -54,16 +74,31 @@ export function FeedIcon({
     )
   }
   return (
-    <Image
-      proxy={{
-        width: size,
-        height: size,
-      }}
-      className={cn("rounded", className)}
-      style={{ height: size, width: size }}
-      source={{ uri: src }}
-      onError={handleError}
-      {...props}
-    />
+    <View style={{ width: size, height: size }}>
+      {!isLoaded && (
+        <FallbackIcon title={feed?.title ?? ""} size={size} className={cn("rounded", className)} />
+      )}
+      <Image
+        proxy={{
+          width: size,
+          height: size,
+        }}
+        className={cn("rounded", className)}
+        style={[{ height: size, width: size }, !isLoaded && styles.hiddenLoadingImage]}
+        source={{ uri: src }}
+        onLoad={handleLoad}
+        onError={handleError}
+        {...props}
+      />
+    </View>
   )
 }
+
+const styles = StyleSheet.create({
+  hiddenLoadingImage: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    opacity: 0,
+  },
+})

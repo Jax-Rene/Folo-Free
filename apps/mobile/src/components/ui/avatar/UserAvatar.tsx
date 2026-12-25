@@ -1,7 +1,7 @@
 import { UserRole } from "@follow/constants"
 import { cn } from "@follow/utils/utils"
 import type { Image as ExpoImage } from "expo-image"
-import { useCallback } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { measure, runOnJS, runOnUI, useAnimatedRef } from "react-native-reanimated"
 
@@ -32,11 +32,15 @@ export const UserAvatar = ({
 }: UserAvatarProps) => {
   const { openLightbox } = useLightboxControls()
   const aviRef = useAnimatedRef<ExpoImage>()
+  const [hasError, setHasError] = useState(false)
+  useEffect(() => {
+    setHasError(false)
+  }, [image])
   const onPreview = useCallback(() => {
     runOnUI(() => {
       "worklet"
 
-      if (!image) {
+      if (!image || hasError) {
         return
       }
       const rect = measure(aviRef)
@@ -59,7 +63,7 @@ export const UserAvatar = ({
         index: 0,
       })
     })()
-  }, [aviRef, image, openLightbox])
+  }, [aviRef, hasError, image, openLightbox])
   const avatarBadge =
     role && role !== UserRole.Free && role !== UserRole.Trial ? (
       <View
@@ -72,7 +76,7 @@ export const UserAvatar = ({
         <PowerIcon color={accentColor} width={size / 3} height={size / 3} />
       </View>
     ) : null
-  if (!image) {
+  if (!image || hasError) {
     return (
       <View
         // Without a fill, as while signed out, this view is flattened away. Android creates it with
@@ -123,6 +127,7 @@ export const UserAvatar = ({
           width: size,
           height: size,
         }}
+        onError={() => setHasError(true)}
       />
       {avatarBadge}
     </View>
