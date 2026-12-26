@@ -33,6 +33,7 @@ import { useNavigation } from "@/src/lib/navigation/hooks"
 import type { Navigation } from "@/src/lib/navigation/Navigation"
 import { isPaymentFeatureEnabled } from "@/src/lib/payment"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
+import { useReaderUpdateState } from "@/src/modules/ota/reader-update"
 import { accentColor } from "@/src/theme/colors"
 
 import { AboutScreen } from "./routes/About"
@@ -249,6 +250,8 @@ const NavigationLinkGroup: FC<{
   const navigation = useNavigation()
   const role = useUserRole()
   const { t } = useTranslation("settings")
+  const { t: tDefault } = useTranslation()
+  const { available: readerUpdate } = useReaderUpdateState()
 
   return (
     <GroupedInsetListCard>
@@ -257,11 +260,26 @@ const NavigationLinkGroup: FC<{
         .map((link) => {
           const label = link.translationKey ? String(t(link.translationKey)) : link.label
           const key = link.testID ?? link.translationKey ?? link.label
+          const updateBadge =
+            isSelfhostQA && link.translationKey === "titles.about" && readerUpdate ? (
+              <View
+                testID="settings-about-update-badge"
+                className="mr-2 items-center justify-center rounded-full bg-accent px-2 py-0.5"
+              >
+                <Text className="text-xs font-medium text-white">
+                  {tDefault("update.reader.badge", {
+                    version:
+                      readerUpdate.source === "github" ? readerUpdate.tag : readerUpdate.version,
+                  })}
+                </Text>
+              </View>
+            ) : undefined
 
           return (
             <GroupedInsetListNavigationLink
               key={key}
               label={label}
+              postfix={updateBadge}
               icon={
                 <GroupedInsetListNavigationLinkIcon backgroundColor={link.iconBackgroundColor}>
                   <link.icon height={18} width={18} color="#fff" />

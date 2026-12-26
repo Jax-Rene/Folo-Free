@@ -10,6 +10,8 @@ import { createAI, isAIProvider } from "./ai.ts"
 import { androidUpdate, sendAndroidUpdate } from "./android-update.ts"
 import type { Outline } from "./feeds.ts"
 import { escapeXml, exportOpml, hash, parseOpml, Problem } from "./feeds.ts"
+import type { GitHubReleaseInfo } from "./github-release.ts"
+import { createGitHubReleaseChecker } from "./github-release.ts"
 import type { Query } from "./store.ts"
 import { article, feedInfo, now, pool, Store, subscription } from "./store.ts"
 
@@ -82,6 +84,7 @@ type Config = {
   email?: string
   nativeReader?: boolean
   androidUpdateDir?: string
+  githubRelease?: (options?: { force?: boolean }) => Promise<GitHubReleaseInfo | null>
   origin?: string
   key?: string
   model?: string
@@ -136,6 +139,7 @@ export function createApp(store: Store, config: Config) {
     "GET /local/ai-languages",
     "GET /local/android-update",
     "GET /local/android-update.apk",
+    "GET /local/update-info",
     "PATCH /local/ai-languages",
     "GET /reads",
     "GET /reads/total-count",
@@ -282,6 +286,16 @@ export function createApp(store: Store, config: Config) {
       if (path.endsWith(".apk"))
         return sendAndroidUpdate(res, config.androidUpdateDir, params.sha256)
       return json({ release: await androidUpdate(config.androidUpdateDir) })
+    }
+    if (route === "GET /local/update-info") {
+      const force = params.force === "1" || params.force === "true"
+      const [android, github] = await Promise.all([
+        native ? androidUpdate(config.androidUpdateDir).catch(() => null) : Promise.resolve(null),
+        config.githubRelease
+          ? config.githubRelease({ force }).catch(() => null)
+          : Promise.resolve(null),
+      ])
+      return json({ android, github })
     }
     if (route === "GET /local/mobile.css" || route === "GET /local/mobile.js")
       return file(res, local, path.slice(6))
@@ -657,6 +671,10 @@ if (import.meta.main) {
     email: env.FOLO_READER_EMAIL,
     nativeReader: env.FOLO_NATIVE_READER === "1",
     androidUpdateDir: env.FOLO_ANDROID_UPDATE_DIR,
+    githubRelease:
+      env.FOLO_UPDATE_CHECK === "0"
+        ? undefined
+        : createGitHubReleaseChecker(env.FOLO_UPDATE_REPO || "Jax-Rene/Folo-Free"),
     key: env.DEEPSEEK_API_KEY,
     model: env.DEEPSEEK_MODEL,
     geminiKey: env.GEMINI_API_KEY,
