@@ -1,11 +1,22 @@
 package dev.jaxrene.folofree;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
 
 /**
- * Pure-Java parser and validator for canonical HTTPS root server origins.
+ * Pure-Java parser, validator, and login probe for canonical HTTPS root server origins.
  */
 public final class ServerOrigin {
     public enum ErrorCode {
@@ -15,6 +26,38 @@ public final class ServerOrigin {
         PATH_QUERY_FRAGMENT_NOT_ALLOWED,
         INVALID_PORT,
         INVALID_HOST
+    }
+
+    public enum ProbeStatus {
+        OK,
+        INCOMPATIBLE_REDIRECT,
+        INCOMPATIBLE_HTTP,
+        INCOMPATIBLE_CONTENT,
+        SERVER_ERROR,
+        TLS_ERROR,
+        TIMEOUT,
+        DNS_ERROR,
+        NETWORK_ERROR
+    }
+
+    public static final class ProbeResult {
+        public final ProbeStatus status;
+        public final int httpCode;
+
+        ProbeResult(ProbeStatus status, int httpCode) {
+            this.status = status;
+            this.httpCode = httpCode;
+        }
+
+        public boolean isOk() {
+            return status == ProbeStatus.OK;
+        }
+
+        public boolean isDefinitivelyIncompatible() {
+            return status == ProbeStatus.INCOMPATIBLE_REDIRECT
+                    || status == ProbeStatus.INCOMPATIBLE_HTTP
+                    || status == ProbeStatus.INCOMPATIBLE_CONTENT;
+        }
     }
 
     public static final class ParseResult {
@@ -41,6 +84,10 @@ public final class ServerOrigin {
 
     private static final String HTTPS_PREFIX = "https://";
     private static final int DEFAULT_HTTPS_PORT = 443;
+    static final int PROBE_CONNECT_TIMEOUT_MS = 8000;
+    static final int PROBE_READ_TIMEOUT_MS = 8000;
+    static final long PROBE_TOTAL_DEADLINE_MS = 12000L;
+    static final int PROBE_MAX_BODY_BYTES = 64 * 1024;
 
     private ServerOrigin() {}
 
@@ -112,6 +159,146 @@ public final class ServerOrigin {
         ParseResult parsed = parseAuthority(authority);
         if (!parsed.isValid() || !canonicalOrigin.equals(parsed.origin)) return false;
         return expectedPath.equals(rest.substring(slash));
+    }
+
+    /**
+     * Checks whether candidateUrl matches canonicalOrigin and the exact path
+     * (ignoring optional query string or fragment).
+     */
+    public static boolean hasPath(String canonicalOrigin, String candidateUrl,
+                                  String expectedPath) {
+        if (canonicalOrigin == null || candidateUrl == null || expectedPath == null) return false;
+        if (!candidateUrl.regionMatches(true, 0, HTTPS_PREFIX, 0, HTTPS_PREFIX.length())) {
+            return false;
+        }
+        String rest = candidateUrl.substring(HTTPS_PREFIX.length());
+        int slash = rest.indexOf('/');
+        if (slash <= 0) return false;
+        String authority = rest.substring(0, slash);
+        if (firstDelimiter(authority) != -1 || authority.indexOf('@') != -1) return false;
+        ParseResult parsed = parseAuthority(authority);
+        if (!parsed.isValid() || !canonicalOrigin.equals(parsed.origin)) return false;
+        String pathPart = rest.substring(slash);
+        int end = pathPart.length();
+        for (int i = 0; i < pathPart.length(); i++) {
+            char c = pathPart.charAt(i);
+            if (c == '?' || c == '#') {
+                end = i;
+                break;
+            }
+        }
+        return expectedPath.equals(pathPart.substring(0, end));
+    }
+
+    /**
+     * Verifies the Folo Free /login HTML markers present in v1.0.3+ and current builds
+     * even when the optional nativeReader flag is disabled.
+     */
+    public static boolean isCompatibleLoginHtml(String html) {
+        if (html == null || html.isEmpty()) return false;
+        return html.contains("Folo Free")
+                && html.contains("/local/app.js")
+                && html.contains("id=\"login\"");
+    }
+
+    /**
+     * Performs a bounded off-main HTTPS GET /login check without credentials or redirects.
+     */
+    public static ProbeResult probeLogin(String canonicalOrigin) {
+        String normalized = normalize(canonicalOrigin);
+        if (normalized == null) {
+            return new ProbeResult(ProbeStatus.INCOMPATIBLE_CONTENT, 0);
+        }
+        HttpsURLConnection conn = null;
+        try {
+            URL url = new URL(normalized + "/login");
+            URLConnection raw = url.openConnection();
+            if (!(raw instanceof HttpsURLConnection)) {
+                return new ProbeResult(ProbeStatus.INCOMPATIBLE_CONTENT, 0);
+            }
+            conn = (HttpsURLConnection) raw;
+            return inspectLoginConnection(conn, PROBE_CONNECT_TIMEOUT_MS,
+                    PROBE_READ_TIMEOUT_MS, PROBE_TOTAL_DEADLINE_MS, PROBE_MAX_BODY_BYTES);
+        } catch (SocketTimeoutException e) {
+            return new ProbeResult(ProbeStatus.TIMEOUT, 0);
+        } catch (SSLException e) {
+            return new ProbeResult(ProbeStatus.TLS_ERROR, 0);
+        } catch (UnknownHostException e) {
+            return new ProbeResult(ProbeStatus.DNS_ERROR, 0);
+        } catch (IOException e) {
+            return new ProbeResult(ProbeStatus.NETWORK_ERROR, 0);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    static ProbeResult inspectLoginConnection(HttpURLConnection conn,
+                                              int connectTimeoutMs,
+                                              int readTimeoutMs,
+                                              long totalDeadlineMs,
+                                              int maxBytes) throws IOException {
+        conn.setRequestMethod("GET");
+        conn.setInstanceFollowRedirects(false);
+        conn.setUseCaches(false);
+        conn.setDoInput(true);
+        conn.setConnectTimeout(connectTimeoutMs);
+        conn.setReadTimeout(readTimeoutMs);
+        conn.setRequestProperty("Accept", "text/html");
+        conn.setRequestProperty("Cache-Control", "no-cache");
+
+        long deadlineNanos = System.nanoTime() + totalDeadlineMs * 1_000_000L;
+        int code = conn.getResponseCode();
+        if (code >= 300 && code < 400) {
+            return new ProbeResult(ProbeStatus.INCOMPATIBLE_REDIRECT, code);
+        }
+        if (code >= 400 && code < 500) {
+            return new ProbeResult(ProbeStatus.INCOMPATIBLE_HTTP, code);
+        }
+        if (code >= 500) {
+            return new ProbeResult(ProbeStatus.SERVER_ERROR, code);
+        }
+        if (code != HttpURLConnection.HTTP_OK) {
+            return new ProbeResult(ProbeStatus.INCOMPATIBLE_HTTP, code);
+        }
+
+        String contentType = conn.getContentType();
+        if (contentType != null && !isHtmlContentType(contentType)) {
+            return new ProbeResult(ProbeStatus.INCOMPATIBLE_CONTENT, code);
+        }
+
+        try (InputStream in = conn.getInputStream()) {
+            String body = readBoundedUtf8(in, maxBytes, deadlineNanos);
+            if (!isCompatibleLoginHtml(body)) {
+                return new ProbeResult(ProbeStatus.INCOMPATIBLE_CONTENT, code);
+            }
+            return new ProbeResult(ProbeStatus.OK, code);
+        }
+    }
+
+    static boolean isHtmlContentType(String contentType) {
+        if (contentType == null) return false;
+        int semi = contentType.indexOf(';');
+        String mime = (semi == -1 ? contentType : contentType.substring(0, semi))
+                .trim().toLowerCase(Locale.ROOT);
+        return "text/html".equals(mime) || "application/xhtml+xml".equals(mime);
+    }
+
+    static String readBoundedUtf8(InputStream in, int maxBytes, long deadlineNanos)
+            throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
+        byte[] buf = new byte[4096];
+        int remaining = maxBytes;
+        while (remaining > 0) {
+            if (System.nanoTime() > deadlineNanos) {
+                throw new SocketTimeoutException("Probe deadline exceeded");
+            }
+            int toRead = Math.min(buf.length, remaining);
+            int n = in.read(buf, 0, toRead);
+            if (n == -1) break;
+            out.write(buf, 0, n);
+            remaining -= n;
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private static String extractOrigin(String url) {

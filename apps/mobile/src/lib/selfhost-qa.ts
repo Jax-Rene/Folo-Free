@@ -12,6 +12,17 @@ export type QAOriginProbeError = "invalid" | "incompatible" | "network"
 export type QAOriginProbeResult =
   { ok: true; origin: string } | { ok: false; error: QAOriginProbeError }
 
+const disposeResponseBody = (response: { body?: { cancel?: () => unknown } | null }) => {
+  try {
+    const body = response.body
+    if (body && typeof body.cancel === "function") {
+      void Promise.resolve(body.cancel()).catch(() => {})
+    }
+  } catch {
+    // Ignore body cancellation errors; compatibility depends only on status and headers.
+  }
+}
+
 // Check compatibility before storing the address or asking for credentials.
 export async function checkQAOrigin(input: string): Promise<QAOriginProbeResult> {
   const origin = parseQAOrigin(input)
@@ -26,11 +37,10 @@ export async function checkQAOrigin(input: string): Promise<QAOriginProbeResult>
       redirect: "error",
       signal: AbortSignal.timeout(10000),
     })
-    await response.text()
-    if (
-      response.status === 401 &&
-      response.headers.get("x-folo-native") === selfhostQANativeHeader
-    ) {
+    const isCompatible =
+      response.status === 401 && response.headers.get("x-folo-native") === selfhostQANativeHeader
+    disposeResponseBody(response)
+    if (isCompatible) {
       return { ok: true, origin }
     }
     return { ok: false, error: "incompatible" }

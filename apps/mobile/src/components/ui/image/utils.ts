@@ -168,11 +168,18 @@ export function extractFilenameFromUrl(uri: string): string {
 }
 
 export async function shareImage({ uri }: { uri: string }) {
-  if (!(await Sharing.isAvailableAsync())) {
-    // TODO might need to give an error to the user in this case -prf
-    return
+  try {
+    if (await Sharing.isAvailableAsync()) {
+      await shareAvailableImage(uri)
+      return
+    }
+  } catch {
+    // Never expose private file paths or media URLs in notifications.
   }
+  toast.error(t("image.share_failed"))
+}
 
+async function shareAvailableImage(uri: string) {
   const protectedMediaUrl = resolveSelfhostProtectedMediaUrl(uri, selfhostQAOrigin, isSelfhostQA)
   if (protectedMediaUrl) {
     await runWithSelfhostProtectedMediaFile({
@@ -263,8 +270,8 @@ export function useSaveImageToMediaLibrary() {
         try {
           await saveImageToMediaLibrary({ uri })
           toast.success(t("image.saved"))
-        } catch (e) {
-          toast.error(t("image.save_failed", { error: String(e) }))
+        } catch {
+          toast.error(t("image.save_failed"))
         }
       }
 

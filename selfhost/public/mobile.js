@@ -88,11 +88,13 @@ function render(row) {
   )
   button.onclick = async () => {
     const token = ++openToken
+    let target
     button.disabled = true
     try {
       const item = await request(`/entries?id=${encodeURIComponent(row.entries.id)}`)
       if (token !== openToken || !button.isConnected) return
-      current = { item, button }
+      target = { item, button }
+      current = target
       $("#byline").textContent = meta(item)
       $("h1").textContent = item.entries.title
       // Only the server-sanitized feed body is HTML. Other fields use textContent.
@@ -103,13 +105,19 @@ function render(row) {
       $("#translated-title").textContent = ""
       setSettingsOpen(false)
       for (const button of aiButtons) button.setAttribute("aria-pressed", "false")
+      $("#read").disabled = false
+      $("#save").disabled = false
       loadLanguages()
       controls()
       openArticle()
-      if (!item.read) await mark(current, true)
+      if (!item.read) await mark(target, true, token)
     } catch (e) {
-      if (dialog.open) setOutput(errorText(e), true)
-      else showError(e)
+      if (token !== openToken) return
+      if (target) {
+        if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
+      } else if (button.isConnected) {
+        showError(e)
+      }
     } finally {
       button.disabled = false
     }
@@ -151,33 +159,42 @@ function controls() {
   $("#save").textContent = item.collections ? "★ 已收藏" : "☆ 收藏"
   $("#save").setAttribute("aria-pressed", String(!!item.collections))
 }
-async function mark(target, read) {
+function isActiveArticle(target, token) {
+  return Boolean(target) && current === target && token === openToken
+}
+async function mark(target, read, token = openToken) {
   const id = target.item.entries.id
-  $("#read").disabled = true
+  if (isActiveArticle(target, token)) $("#read").disabled = true
   try {
     await request("/reads", read ? "POST" : "DELETE", read ? { entryIds: [id] } : { id })
     target.item.read = read
-    if (current === target) controls()
+    if (isActiveArticle(target, token)) controls()
   } finally {
-    $("#read").disabled = false
+    if (isActiveArticle(target, token)) $("#read").disabled = false
   }
 }
-$("#read").onclick = () =>
-  mark(current, !current.item.read).catch((e) => {
-    setOutput(errorText(e), true)
+$("#read").onclick = () => {
+  const target = current
+  if (!target) return
+  const token = openToken
+  mark(target, !target.item.read, token).catch((e) => {
+    if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
   })
+}
 $("#save").onclick = async () => {
   const target = current
+  if (!target) return
+  const token = openToken
   $("#save").disabled = true
   try {
     const item = target.item
     await request("/collections", item.collections ? "DELETE" : "POST", { id: item.entries.id })
     item.collections = item.collections ? undefined : { createdAt: new Date().toISOString() }
-    if (current === target) controls()
+    if (isActiveArticle(target, token)) controls()
   } catch (e) {
-    setOutput(errorText(e), true)
+    if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
   } finally {
-    $("#save").disabled = false
+    if (isActiveArticle(target, token)) $("#save").disabled = false
   }
 }
 function disableAI(disabled) {
@@ -406,6 +423,8 @@ function finishClose() {
   aiRequest?.abort()
   cancelTranslation()
   setSettingsOpen(false)
+  $("#read").disabled = false
+  $("#save").disabled = false
   document.documentElement.classList.remove("article-open")
   document.body.classList.remove("article-open")
   if (main) main.removeAttribute("aria-hidden")

@@ -7,6 +7,7 @@ import {
   parseAllowedSelfhostImageType,
   resolveSelfhostProtectedMediaUrl,
   runWithSelfhostProtectedMediaFile,
+  SELFHOST_MEDIA_TIMEOUT_MS,
 } from "./selfhost-media"
 
 const ORIGIN = "https://reader.example.org"
@@ -126,6 +127,7 @@ describe("fetchSelfhostProtectedMediaOutcome", () => {
       },
       credentials: "omit",
       redirect: "error",
+      signal: expect.any(AbortSignal),
     })
   })
 
@@ -215,6 +217,38 @@ describe("fetchSelfhostProtectedMediaOutcome", () => {
       expoOrigin: EXPO_ORIGIN,
     })
     expect(actualTooLarge).toEqual({ ok: false, reason: "too_large" })
+  })
+
+  it("stops streaming reads early and cancels the stream before allocating oversized payloads", async () => {
+    let chunksPulled = 0
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1
+        controller.enqueue(new Uint8Array(4))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+
+    const outcome = await fetchSelfhostProtectedMediaOutcome({
+      url: `${ORIGIN}/media/huge-stream`,
+      origin: ORIGIN,
+      isSelfhost: true,
+      maxBytes: 6,
+      fetchFn: (async () => ({
+        ...makeImageResponse(new Uint8Array()),
+        body: stream,
+      })) as unknown as typeof globalThis.fetch,
+      getCookie: () => "session=a",
+      nativeHeader: NATIVE_HEADER,
+      expoOrigin: EXPO_ORIGIN,
+    })
+
+    expect(outcome).toEqual({ ok: false, reason: "too_large" })
+    expect(cancelled).toBe(true)
+    expect(chunksPulled).toBeLessThanOrEqual(3)
   })
 })
 
@@ -375,6 +409,245 @@ describe("createSelfhostMediaDataUriLoader", () => {
     expect(await loader.load(`${ORIGIN}/media/b`)).toBeNull()
     expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
   })
+
+  it("times out a hung fetch that ignores abort, discards late responses, and allows retry", async () => {
+    vi.useFakeTimers()
+    try {
+      let firstSignal: AbortSignal | undefined
+      let resolveFirstFetch: ((response: Response) => void) | null = null
+      let notifyFirstFetchStarted: (() => void) | null = null
+      const firstFetchStarted = new Promise<void>((resolve) => {
+        notifyFirstFetchStarted = resolve
+      })
+      const lateBodyCancel = vi.fn(async () => {})
+      let attempt = 0
+
+      const fetchFn = vi.fn((_url: string, init?: RequestInit) => {
+        attempt += 1
+        if (attempt === 1) {
+          firstSignal = init?.signal ?? undefined
+          notifyFirstFetchStarted?.()
+          return new Promise<Response>((resolve) => {
+            resolveFirstFetch = resolve
+          })
+        }
+        return Promise.resolve(makeImageResponse(new Uint8Array([4, 5, 6])))
+      })
+
+      const loader = createSelfhostMediaDataUriLoader({
+        origin: () => ORIGIN,
+        isSelfhost: () => true,
+        fetchFn: fetchFn as unknown as typeof globalThis.fetch,
+        getCookie: () => "session=user-a",
+        nativeHeader: NATIVE_HEADER,
+        expoOrigin: EXPO_ORIGIN,
+      })
+
+      const firstLoad = loader.load(`${ORIGIN}/media/hung-fetch`)
+      await firstFetchStarted
+      expect(fetchFn).toHaveBeenCalledTimes(1)
+      expect(firstSignal?.aborted).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(SELFHOST_MEDIA_TIMEOUT_MS)
+
+      expect(firstSignal?.aborted).toBe(true)
+      expect(await firstLoad).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+      // Late completion from the ignored-abort fetch must be disposed and never cached
+      resolveFirstFetch!({
+        ...makeImageResponse(new Uint8Array([9, 9, 9])),
+        body: { cancel: lateBodyCancel } as unknown as ReadableStream<Uint8Array>,
+      } as unknown as Response)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lateBodyCancel).toHaveBeenCalledTimes(1)
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+      // Retry must not be blocked by stale in-flight state
+      const retryLoad = await loader.load(`${ORIGIN}/media/hung-fetch`)
+      expect(retryLoad).toBe("data:image/png;base64,BAUG")
+      expect(fetchFn).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("times out a hung streaming body read, cancels the stream, and allows retry", async () => {
+    vi.useFakeTimers()
+    try {
+      let resolveStuckRead: ((value: { done: boolean; value?: Uint8Array }) => void) | null = null
+      let notifyReadStarted: (() => void) | null = null
+      const readStarted = new Promise<void>((resolve) => {
+        notifyReadStarted = resolve
+      })
+      const cancelSpy = vi.fn(async () => {})
+      const releaseLockSpy = vi.fn()
+      let attempt = 0
+
+      const fetchFn = vi.fn(async () => {
+        attempt += 1
+        if (attempt === 1) {
+          const reader = {
+            read: vi.fn(() => {
+              notifyReadStarted?.()
+              return new Promise<{ done: boolean; value?: Uint8Array }>((resolve) => {
+                resolveStuckRead = resolve
+              })
+            }),
+            cancel: cancelSpy,
+            releaseLock: releaseLockSpy,
+          }
+          return {
+            ...makeImageResponse(new Uint8Array([9, 9, 9])),
+            body: {
+              getReader: () => reader,
+              cancel: cancelSpy,
+            } as unknown as ReadableStream<Uint8Array>,
+          } as unknown as Response
+        }
+        return makeImageResponse(new Uint8Array([4, 5, 6]))
+      })
+
+      const loader = createSelfhostMediaDataUriLoader({
+        origin: () => ORIGIN,
+        isSelfhost: () => true,
+        fetchFn: fetchFn as unknown as typeof globalThis.fetch,
+        getCookie: () => "session=user-a",
+        nativeHeader: NATIVE_HEADER,
+        expoOrigin: EXPO_ORIGIN,
+      })
+
+      const firstLoad = loader.load(`${ORIGIN}/media/hung-stream`)
+      await readStarted
+
+      await vi.advanceTimersByTimeAsync(SELFHOST_MEDIA_TIMEOUT_MS)
+
+      expect(await firstLoad).toBeNull()
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      expect(releaseLockSpy).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+      // Late chunk resolution must never populate the cache
+      resolveStuckRead!({ done: false, value: new Uint8Array([9, 9, 9]) })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+      const retryLoad = await loader.load(`${ORIGIN}/media/hung-stream`)
+      expect(retryLoad).toBe("data:image/png;base64,BAUG")
+      expect(fetchFn).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("times out a hung arrayBuffer body read, ignores late data, and allows retry", async () => {
+    vi.useFakeTimers()
+    try {
+      let resolveStuckBuffer: ((buffer: ArrayBuffer) => void) | null = null
+      let notifyBufferStarted: (() => void) | null = null
+      const bufferStarted = new Promise<void>((resolve) => {
+        notifyBufferStarted = resolve
+      })
+      let attempt = 0
+
+      const fetchFn = vi.fn(async () => {
+        attempt += 1
+        if (attempt === 1) {
+          return {
+            ...makeImageResponse(new Uint8Array([9, 9, 9])),
+            arrayBuffer: () => {
+              notifyBufferStarted?.()
+              return new Promise<ArrayBuffer>((resolve) => {
+                resolveStuckBuffer = resolve
+              })
+            },
+          } as unknown as Response
+        }
+        return makeImageResponse(new Uint8Array([4, 5, 6]))
+      })
+
+      const loader = createSelfhostMediaDataUriLoader({
+        origin: () => ORIGIN,
+        isSelfhost: () => true,
+        fetchFn: fetchFn as unknown as typeof globalThis.fetch,
+        getCookie: () => "session=user-a",
+        nativeHeader: NATIVE_HEADER,
+        expoOrigin: EXPO_ORIGIN,
+      })
+
+      const firstLoad = loader.load(`${ORIGIN}/media/hung-buffer`)
+      await bufferStarted
+
+      await vi.advanceTimersByTimeAsync(SELFHOST_MEDIA_TIMEOUT_MS)
+
+      expect(await firstLoad).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+      resolveStuckBuffer!(new Uint8Array([9, 9, 9]).buffer)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+      const retryLoad = await loader.load(`${ORIGIN}/media/hung-buffer`)
+      expect(retryLoad).toBe("data:image/png;base64,BAUG")
+      expect(fetchFn).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("aborts in-flight requests and clears cached entries on explicit clear()", async () => {
+    let capturedSignal: AbortSignal | undefined
+    let resolveFetch: ((response: Response) => void) | null = null
+    let notifyFetchStarted: (() => void) | null = null
+    const fetchStarted = new Promise<void>((resolve) => {
+      notifyFetchStarted = resolve
+    })
+
+    let attempt = 0
+    const fetchFn = vi.fn((_url: string, init?: RequestInit) => {
+      attempt += 1
+      if (attempt === 1) {
+        return Promise.resolve(makeImageResponse(new Uint8Array([1, 1, 1])))
+      }
+      capturedSignal = init?.signal ?? undefined
+      notifyFetchStarted?.()
+      return new Promise<Response>((resolve) => {
+        resolveFetch = resolve
+      })
+    })
+
+    const loader = createSelfhostMediaDataUriLoader({
+      origin: () => ORIGIN,
+      isSelfhost: () => true,
+      fetchFn: fetchFn as unknown as typeof globalThis.fetch,
+      getCookie: () => "session=user-a",
+      nativeHeader: NATIVE_HEADER,
+      expoOrigin: EXPO_ORIGIN,
+    })
+
+    expect(await loader.load(`${ORIGIN}/media/cached`)).toBe("data:image/png;base64,AQEB")
+    expect(loader.getStats().entries).toBe(1)
+
+    const pending = loader.load(`${ORIGIN}/media/in-flight`)
+    await fetchStarted
+    expect(capturedSignal?.aborted).toBe(false)
+
+    loader.clear()
+
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(await pending).toBeNull()
+    expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+
+    resolveFetch!(makeImageResponse(new Uint8Array([2, 2, 2])))
+    await Promise.resolve()
+    expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+  })
 })
 
 describe("runWithSelfhostProtectedMediaFile", () => {
@@ -438,5 +711,45 @@ describe("runWithSelfhostProtectedMediaFile", () => {
     expect(
       buildSelfhostTempMediaFilename(`${ORIGIN}/media/hello%20world!.png`, "webp", "abc123"),
     ).toBe("selfhost-media-hello_world-abc123.webp")
+  })
+
+  it("rejects with a timeout error when a save/share media fetch hangs", async () => {
+    vi.useFakeTimers()
+    try {
+      let notifyFetchStarted: (() => void) | null = null
+      const fetchStarted = new Promise<void>((resolve) => {
+        notifyFetchStarted = resolve
+      })
+      const writeTempFile = vi.fn(async () => "/private-cache/should-not-write")
+      const deleteTempFile = vi.fn(async () => {})
+      const action = vi.fn(async () => {})
+
+      const pending = runWithSelfhostProtectedMediaFile({
+        url: `${ORIGIN}/media/hung-save`,
+        origin: ORIGIN,
+        isSelfhost: true,
+        fetchFn: vi.fn(() => {
+          notifyFetchStarted?.()
+          return new Promise<Response>(() => {})
+        }) as unknown as typeof globalThis.fetch,
+        getCookie: () => "session=user-a",
+        nativeHeader: NATIVE_HEADER,
+        expoOrigin: EXPO_ORIGIN,
+        writeTempFile,
+        deleteTempFile,
+        action,
+      })
+      const assertion = expect(pending).rejects.toThrow("Timed out fetching self-hosted media")
+
+      await fetchStarted
+      await vi.advanceTimersByTimeAsync(SELFHOST_MEDIA_TIMEOUT_MS)
+      await assertion
+
+      expect(writeTempFile).not.toHaveBeenCalled()
+      expect(action).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

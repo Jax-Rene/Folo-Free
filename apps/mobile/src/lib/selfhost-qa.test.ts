@@ -80,3 +80,59 @@ it("distinguishes invalid address, incompatible service, and network failure", a
   })
   expect(send.mock.lastCall?.[0]).toBe("https://example.org/better-auth/get-session")
 })
+
+it("evaluates compatibility without reading unbounded response bodies and disposes them", async () => {
+  send.mockClear()
+
+  const incompatibleText = vi.fn(() => new Promise<string>(() => {}))
+  const incompatibleCancel = vi.fn(async () => {})
+  send.mockResolvedValueOnce({
+    status: 200,
+    headers: new Headers(),
+    text: incompatibleText,
+    body: { cancel: incompatibleCancel },
+  } as unknown as Response)
+  expect(await checkQAOrigin("https://example.org")).toEqual({ ok: false, error: "incompatible" })
+  expect(incompatibleText).not.toHaveBeenCalled()
+  expect(incompatibleCancel).toHaveBeenCalledTimes(1)
+
+  const compatibleText = vi.fn(() => new Promise<string>(() => {}))
+  const compatibleCancel = vi.fn(async () => {})
+  send.mockResolvedValueOnce({
+    status: 401,
+    headers: new Headers({ "x-folo-native": "android-reader-v1" }),
+    text: compatibleText,
+    body: { cancel: compatibleCancel },
+  } as unknown as Response)
+  expect(await checkQAOrigin("https://example.org")).toEqual({
+    ok: true,
+    origin: "https://example.org",
+  })
+  expect(compatibleText).not.toHaveBeenCalled()
+  expect(compatibleCancel).toHaveBeenCalledTimes(1)
+})
+
+it("ignores body cancellation failures without changing the compatibility decision", async () => {
+  send.mockClear()
+
+  send.mockResolvedValueOnce({
+    status: 401,
+    headers: new Headers({ "x-folo-native": "android-reader-v1" }),
+    body: { cancel: vi.fn(() => Promise.reject(new Error("cancel rejected"))) },
+  } as unknown as Response)
+  expect(await checkQAOrigin("https://example.org")).toEqual({
+    ok: true,
+    origin: "https://example.org",
+  })
+
+  send.mockResolvedValueOnce({
+    status: 404,
+    headers: new Headers(),
+    body: {
+      cancel: vi.fn(() => {
+        throw new Error("stream locked")
+      }),
+    },
+  } as unknown as Response)
+  expect(await checkQAOrigin("https://example.org")).toEqual({ ok: false, error: "incompatible" })
+})

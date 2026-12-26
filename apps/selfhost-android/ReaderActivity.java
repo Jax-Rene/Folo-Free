@@ -4,16 +4,21 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -29,12 +34,14 @@ import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -50,15 +57,25 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
+import java.util.Collections;
 import javax.net.ssl.HttpsURLConnection;
 
 public final class ReaderActivity extends Activity {
     private static final int IMPORT = 1, EXPORT = 2;
+    private static final String PREF_ORIGIN = "origin";
+    private static final String PREF_PENDING_RESET = "pendingWebReset";
+    private static final String ACTION_SWITCH_SERVER = "dev.jaxrene.folofree.ACTION_SWITCH_SERVER";
+    private static final String SHORTCUT_SWITCH_SERVER = "switch_server";
     private static final String STATE_ORIGIN = "readerOrigin";
     private static final String STATE_OFFLINE = "offlineVisible";
+    private static final String STATE_ERROR_TITLE = "errorTitle";
+    private static final String STATE_ERROR_DETAIL = "errorDetail";
     private static final String STATE_SETUP_VISIBLE = "setupVisible";
+    private static final String STATE_SETUP_BOUND = "setupBound";
+    private static final String STATE_SETUP_RETURN_OFFLINE = "setupReturnOffline";
     private static final String STATE_SETUP_INPUT = "setupInput";
     private static final String STATE_SETUP_ERROR = "setupError";
+    private static final String STATE_STARTUP_VERIFIED = "startupVerified";
 
     // Light palette matching selfhost/public/app.css login artwork.
     private static final int COLOR_LIGHT_SETUP_BG = 0xFFFAF6F2;
@@ -89,13 +106,32 @@ public final class ReaderActivity extends Activity {
     private boolean publicMode;
     private boolean nightMode;
     private ScrollView offlineView;
+    private TextView offlineTitle;
+    private TextView offlineDetail;
     private TextView offlineHostHint;
+    private String errorTitleText = "暂时无法连接阅读器";
+    private String errorDetailText = "";
+    private Button loginSwitchButton;
     private ScrollView setupView;
     private TextView setupTitle;
     private EditText setupField;
     private TextView setupError;
+    private Button setupSubmitButton;
+    private Button setupCancelButton;
+    private Button setupClearButton;
     private LinearLayout setupSecondaryGroup;
     private boolean setupBoundMode;
+    private boolean setupReturnToOffline;
+    private boolean setupProbing;
+    private boolean setupCommitLocked;
+    private int setupProbeSeq;
+    private int startupProbeSeq;
+    private boolean startupVerified;
+    private boolean hasCommittedPage;
+    private boolean resetInFlight;
+    private int resetSeq;
+    private boolean clearCacheOnNextAttach;
+    private Runnable pendingAfterReset;
     private ValueCallback<Uri[]> pending;
 
     @Override protected void onCreate(Bundle state) {
@@ -106,7 +142,7 @@ public final class ReaderActivity extends Activity {
         String preset = getString(R.string.origin);
         publicMode = preset.isEmpty();
         if (publicMode) {
-            String saved = getPreferences(MODE_PRIVATE).getString("origin", "");
+            String saved = getPreferences(MODE_PRIVATE).getString(PREF_ORIGIN, "");
             origin = ServerOrigin.normalize(saved);
             if (origin == null) origin = "";
         } else {
@@ -117,6 +153,8 @@ public final class ReaderActivity extends Activity {
             }
         }
 
+        syncServerSwitchShortcut();
+
         root = new FrameLayout(this);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -126,6 +164,17 @@ public final class ReaderActivity extends Activity {
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                 return WindowInsets.CONSUMED;
             });
+        }
+
+        if (publicMode) {
+            loginSwitchButton = buildLoginSwitchButton();
+            FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.END);
+            switchParams.topMargin = dp(12);
+            switchParams.rightMargin = dp(14);
+            root.addView(loginSwitchButton, switchParams);
         }
 
         offlineView = buildOfflineView();
@@ -147,19 +196,65 @@ public final class ReaderActivity extends Activity {
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
         }
 
+        boolean pendingReset = isPendingReset();
+        boolean launchSwitch = publicMode && isSwitchIntent(getIntent());
+        if (launchSwitch) {
+            getIntent().setAction(Intent.ACTION_MAIN);
+        }
+
         if (origin.isEmpty()) {
-            showSetup(false);
+            showSetup(false, false);
             restoreSetupDraft(state);
-        } else {
-            attachWebView(state);
-            if (state != null && state.getBoolean(STATE_OFFLINE)) {
-                offline();
+            if (pendingReset) {
+                startWebDataReset(null);
             }
-            if (publicMode && state != null && state.getBoolean(STATE_SETUP_VISIBLE)) {
-                showSetup(true);
+        } else if (pendingReset) {
+            // Finish an interrupted clear/switch wipe before attaching any WebView.
+            applySurfaceColors(false);
+            final boolean openSwitchAfterReset = launchSwitch;
+            startWebDataReset(() -> {
+                if (origin.isEmpty()) return;
+                attachWebView(null);
+                if (openSwitchAfterReset) {
+                    showSetup(true, false);
+                } else {
+                    runStartupCompatibilityProbe();
+                }
+            });
+        } else {
+            startupVerified = state != null && state.getBoolean(STATE_STARTUP_VERIFIED);
+            attachWebView(state);
+            boolean restoreOffline = state != null && state.getBoolean(STATE_OFFLINE);
+            if (restoreOffline) {
+                showError(state.getString(STATE_ERROR_TITLE), state.getString(STATE_ERROR_DETAIL));
+            }
+            if (launchSwitch) {
+                showSetup(true, restoreOffline);
+            } else if (publicMode && state != null && state.getBoolean(STATE_SETUP_VISIBLE)) {
+                boolean bound = state.getBoolean(STATE_SETUP_BOUND, true);
+                boolean returnOffline = state.getBoolean(STATE_SETUP_RETURN_OFFLINE, restoreOffline);
+                showSetup(bound, returnOffline);
                 restoreSetupDraft(state);
             } else {
                 applySurfaceColors(false);
+            }
+            if (publicMode && !startupVerified) {
+                runStartupCompatibilityProbe();
+            }
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (publicMode && isSwitchIntent(intent)) {
+            intent.setAction(Intent.ACTION_MAIN);
+            if (!setupCommitLocked) {
+                if (origin.isEmpty()) {
+                    showSetup(false, false);
+                } else {
+                    showSetup(true, isOfflineVisible());
+                }
             }
         }
     }
@@ -173,16 +268,25 @@ public final class ReaderActivity extends Activity {
     }
 
     private void attachWebView(Bundle state) {
-        destroyWeb();
+        destroyWeb(!resetInFlight && !isPendingReset());
+        hasCommittedPage = false;
         if (offlineHostHint != null) offlineHostHint.setText(origin);
         if (offlineView != null) offlineView.setVisibility(View.GONE);
 
         WebView view = new WebView(this);
         view.setBackgroundColor(nightMode ? COLOR_DARK_BG : COLOR_LIGHT_PAPER);
+        if (isSetupVisible()) view.setVisibility(View.INVISIBLE);
         root.addView(view, 0, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         web = view;
+
+        if (clearCacheOnNextAttach) {
+            clearCacheOnNextAttach = false;
+            view.clearCache(true);
+            view.clearHistory();
+            view.clearFormData();
+        }
 
         WebSettings settings = view.getSettings();
         settings.setAllowFileAccess(false);
@@ -202,32 +306,70 @@ public final class ReaderActivity extends Activity {
 
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView wv, WebResourceRequest req) {
+                if (wv != web) return true;
                 Uri url = req.getUrl();
                 if (url == null) return true;
                 if (ServerOrigin.isSameOrigin(origin, url.toString())) return false;
                 String scheme = url.getScheme();
-                if (req.isForMainFrame() && req.hasGesture()
-                        && ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))) {
-                    launch(new Intent(Intent.ACTION_VIEW, url), 0);
+                if (req.isForMainFrame()) {
+                    if (req.hasGesture()
+                            && ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))) {
+                        launch(new Intent(Intent.ACTION_VIEW, url), 0);
+                    } else if (req.isRedirect() || !hasCommittedPage) {
+                        // Server redirected the main frame off the pinned origin.
+                        showError("服务器跳转到了其他地址",
+                                publicMode ? "当前地址可能未正确配置为 Folo Free 服务，请检查或更换服务器"
+                                        : "请检查服务器地址和反向代理配置");
+                    }
                 }
                 return true;
             }
+            @Override public void onPageStarted(WebView wv, String url, Bitmap favicon) {
+                if (wv == web) updateLoginSwitchButton(url);
+            }
             @Override public void onPageCommitVisible(WebView wv, String url) {
-                if (wv == web) flushCookiesIfSameOrigin(url);
+                if (wv == web) {
+                    hasCommittedPage = true;
+                    flushCookiesIfSameOrigin(url);
+                    updateLoginSwitchButton(url);
+                }
             }
             @Override public void onPageFinished(WebView wv, String url) {
-                if (wv == web) flushCookiesIfSameOrigin(url);
+                if (wv == web) {
+                    flushCookiesIfSameOrigin(url);
+                    updateLoginSwitchButton(url);
+                }
             }
             @Override public void doUpdateVisitedHistory(WebView wv, String url, boolean isReload) {
-                if (wv == web) flushCookiesIfSameOrigin(url);
+                if (wv == web) {
+                    flushCookiesIfSameOrigin(url);
+                    updateLoginSwitchButton(url);
+                }
             }
             @Override public void onReceivedError(WebView wv, WebResourceRequest req,
                                                   WebResourceError error) {
-                if (wv == web && req.isForMainFrame()) offline();
+                if (wv == web && req.isForMainFrame()) {
+                    showError("暂时无法连接阅读器", null);
+                }
             }
             @Override public void onReceivedHttpError(WebView wv, WebResourceRequest req,
                                                       WebResourceResponse resp) {
-                if (wv == web && req.isForMainFrame() && resp.getStatusCode() >= 500) offline();
+                if (wv != web || !req.isForMainFrame()) return;
+                int status = resp.getStatusCode();
+                if (status >= 500) {
+                    showError("服务器暂时异常（HTTP " + status + "）", "请稍后重新连接，或检查服务端状态");
+                } else if (status >= 400) {
+                    showError("页面无法访问（HTTP " + status + "）",
+                            publicMode ? "当前服务器可能不是兼容的 Folo Free 服务，或路径配置有误"
+                                    : "请检查服务端路径或反向代理配置");
+                }
+            }
+            @Override public void onReceivedSslError(WebView wv, SslErrorHandler handler,
+                                                     SslError error) {
+                handler.cancel();
+                if (wv == web && error != null && ServerOrigin.isSameOrigin(origin, error.getUrl())) {
+                    showError("HTTPS 证书校验失败", "请检查服务器的 HTTPS 证书配置");
+                }
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
@@ -256,6 +398,9 @@ public final class ReaderActivity extends Activity {
         if (state == null || !origin.equals(state.getString(STATE_ORIGIN))
                 || view.restoreState(state) == null) {
             view.loadUrl(origin + "/mobile");
+        } else {
+            hasCommittedPage = true;
+            updateLoginSwitchButton(view.getUrl());
         }
     }
 
@@ -367,15 +512,15 @@ public final class ReaderActivity extends Activity {
         errorParams.topMargin = dp(8);
         card.addView(setupError, errorParams);
 
-        Button submitButton = new Button(this);
-        styleButton(submitButton, "连接阅读器", primaryButtonBackground(), Color.WHITE,
+        setupSubmitButton = new Button(this);
+        styleButton(setupSubmitButton, "连接阅读器", primaryButtonBackground(), Color.WHITE,
                 15, Typeface.DEFAULT_BOLD, 50, 16, 12);
-        submitButton.setOnClickListener(v -> submitSetup());
+        setupSubmitButton.setOnClickListener(v -> submitSetup());
         LinearLayout.LayoutParams submitParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         submitParams.topMargin = dp(18);
-        card.addView(submitButton, submitParams);
+        card.addView(setupSubmitButton, submitParams);
 
         setupSecondaryGroup = new LinearLayout(this);
         setupSecondaryGroup.setOrientation(LinearLayout.VERTICAL);
@@ -386,23 +531,23 @@ public final class ReaderActivity extends Activity {
         secondaryGroupParams.topMargin = dp(10);
         card.addView(setupSecondaryGroup, secondaryGroupParams);
 
-        Button cancelButton = new Button(this);
-        styleButton(cancelButton, "取消", secondaryButtonBackground(), inkColor(),
+        setupCancelButton = new Button(this);
+        styleButton(setupCancelButton, "取消", secondaryButtonBackground(), inkColor(),
                 14, Typeface.create("sans-serif-medium", Typeface.NORMAL), 46, 16, 10);
-        cancelButton.setOnClickListener(v -> cancelSetup());
-        setupSecondaryGroup.addView(cancelButton, new LinearLayout.LayoutParams(
+        setupCancelButton.setOnClickListener(v -> cancelSetup());
+        setupSecondaryGroup.addView(setupCancelButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        Button clearButton = new Button(this);
-        styleButton(clearButton, "清除当前地址", textButtonBackground(), subColor(),
+        setupClearButton = new Button(this);
+        styleButton(setupClearButton, "清除当前地址", textButtonBackground(), subColor(),
                 13, Typeface.DEFAULT, 44, 12, 10);
-        clearButton.setOnClickListener(v -> clearBoundServer());
+        setupClearButton.setOnClickListener(v -> clearBoundServer());
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         clearParams.topMargin = dp(6);
-        setupSecondaryGroup.addView(clearButton, clearParams);
+        setupSecondaryGroup.addView(setupClearButton, clearParams);
 
         setupField.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -425,6 +570,15 @@ public final class ReaderActivity extends Activity {
         return scroll;
     }
 
+    private Button buildLoginSwitchButton() {
+        Button button = new Button(this);
+        styleButton(button, "更换服务器", pillButtonBackground(), subColor(),
+                13, Typeface.create("sans-serif-medium", Typeface.NORMAL), 36, 14, 6);
+        button.setVisibility(View.GONE);
+        button.setOnClickListener(v -> showSetup(true, false));
+        return button;
+    }
+
     private ScrollView buildOfflineView() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -439,13 +593,26 @@ public final class ReaderActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView title = new TextView(this);
-        title.setText("暂时无法连接阅读器");
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(inkColor());
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        title.setGravity(Gravity.CENTER_HORIZONTAL);
-        panel.addView(title);
+        offlineTitle = new TextView(this);
+        offlineTitle.setText(errorTitleText);
+        offlineTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        offlineTitle.setTextColor(inkColor());
+        offlineTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        offlineTitle.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.addView(offlineTitle);
+
+        offlineDetail = new TextView(this);
+        offlineDetail.setTextColor(subColor());
+        offlineDetail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        offlineDetail.setLineSpacing(0f, 1.35f);
+        offlineDetail.setGravity(Gravity.CENTER_HORIZONTAL);
+        offlineDetail.setMaxWidth(dp(320));
+        offlineDetail.setVisibility(View.GONE);
+        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        detailParams.topMargin = dp(8);
+        panel.addView(offlineDetail, detailParams);
 
         if (publicMode) {
             offlineHostHint = new TextView(this);
@@ -475,7 +642,7 @@ public final class ReaderActivity extends Activity {
             Button switchServer = new Button(this);
             styleButton(switchServer, "更换服务器", textButtonBackground(), accentTextColor(),
                     14, Typeface.DEFAULT, 44, 18, 10);
-            switchServer.setOnClickListener(v -> showSetup(true));
+            switchServer.setOnClickListener(v -> showSetup(true, true));
             LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -486,9 +653,12 @@ public final class ReaderActivity extends Activity {
         return scroll;
     }
 
-    private void showSetup(boolean bound) {
+    private void showSetup(boolean bound, boolean returnToOffline) {
         if (!publicMode || setupView == null) return;
+        setupProbeSeq++;
+        setSetupBusy(false, false);
         setupBoundMode = bound;
+        setupReturnToOffline = bound && returnToOffline;
         setupTitle.setText(bound ? "更换阅读器地址" : "连接到阅读器");
         setupSecondaryGroup.setVisibility(bound ? View.VISIBLE : View.GONE);
         clearSetupError();
@@ -496,6 +666,7 @@ public final class ReaderActivity extends Activity {
         setupField.setSelection(setupField.getText().length());
         if (offlineView != null) offlineView.setVisibility(View.GONE);
         if (web != null) web.setVisibility(View.INVISIBLE);
+        updateLoginSwitchButton(null);
         setupView.setVisibility(View.VISIBLE);
         setupView.scrollTo(0, 0);
         applySurfaceColors(true);
@@ -510,50 +681,196 @@ public final class ReaderActivity extends Activity {
         }
         String err = state.getString(STATE_SETUP_ERROR);
         if (err != null && !err.isEmpty()) {
-            setupError.setText(err);
-            setupError.setVisibility(View.VISIBLE);
+            showSetupError(err);
         }
     }
 
     private void submitSetup() {
-        if (!publicMode || setupField == null) return;
+        if (!publicMode || setupField == null || setupProbing || setupCommitLocked) return;
         ServerOrigin.ParseResult parsed = ServerOrigin.parse(setupField.getText().toString());
         if (!parsed.isValid()) {
-            setupError.setText(originErrorMessage(parsed.error));
-            setupError.setVisibility(View.VISIBLE);
+            showSetupError(originErrorMessage(parsed.error));
             return;
         }
         hideKeyboard();
-        setupBoundMode = false;
-        if (web != null && parsed.origin.equals(origin)) {
+        clearSetupError();
+
+        final String candidate = parsed.origin;
+        final int seq = ++setupProbeSeq;
+        setSetupBusy(true, false);
+
+        new Thread(() -> {
+            ServerOrigin.ProbeResult result = ServerOrigin.probeLogin(candidate);
+            runOnUiThread(() -> onSetupProbeFinished(seq, candidate, result));
+        }, "folo-login-probe").start();
+    }
+
+    private void onSetupProbeFinished(int seq, String candidate, ServerOrigin.ProbeResult result) {
+        if (seq != setupProbeSeq || isFinishing() || isDestroyed()) return;
+        if (!result.isOk()) {
+            setSetupBusy(false, false);
+            showSetupError(probeErrorMessage(result));
+            return;
+        }
+
+        // Same-origin retry while still bound: keep existing session, storage, and cache.
+        if (web != null && candidate.equals(origin) && !resetInFlight && !isPendingReset()) {
+            setSetupBusy(false, false);
+            setupBoundMode = false;
+            setupReturnToOffline = false;
+            startupVerified = true;
             setupView.setVisibility(View.GONE);
             applySurfaceColors(false);
             retryLoad();
             return;
         }
-        origin = parsed.origin;
-        getPreferences(MODE_PRIVATE).edit().putString("origin", origin).apply();
-        setupView.setVisibility(View.GONE);
+
+        // New origin or post-unbind bind: lock setup until prior browsing data is wiped.
+        setSetupBusy(true, true);
+        startupProbeSeq++;
+        startupVerified = true;
+
+        boolean needsReset = !origin.isEmpty() || resetInFlight || isPendingReset();
+        origin = candidate;
+
+        if (needsReset) {
+            getPreferences(MODE_PRIVATE).edit()
+                    .putString(PREF_ORIGIN, origin)
+                    .putBoolean(PREF_PENDING_RESET, true)
+                    .commit();
+            Runnable finishSwitch = () -> finishActivatedOrigin(candidate);
+            if (resetInFlight) {
+                pendingAfterReset = finishSwitch;
+            } else {
+                startWebDataReset(finishSwitch);
+            }
+        } else {
+            getPreferences(MODE_PRIVATE).edit().putString(PREF_ORIGIN, origin).commit();
+            finishActivatedOrigin(candidate);
+        }
+    }
+
+    private void finishActivatedOrigin(String expectedOrigin) {
+        if (!expectedOrigin.equals(origin) || isFinishing() || isDestroyed()) return;
+        setSetupBusy(false, false);
+        setupBoundMode = false;
+        setupReturnToOffline = false;
+        if (setupView != null) setupView.setVisibility(View.GONE);
         applySurfaceColors(false);
         attachWebView(null);
     }
 
     private void cancelSetup() {
-        if (!setupBoundMode || setupView == null) return;
+        if (!setupBoundMode || setupView == null || setupCommitLocked) return;
+        setupProbeSeq++;
+        setSetupBusy(false, false);
         hideKeyboard();
+        boolean returnOffline = setupReturnToOffline;
         setupBoundMode = false;
+        setupReturnToOffline = false;
         setupView.setVisibility(View.GONE);
         applySurfaceColors(false);
-        if (offlineView != null) offlineView.setVisibility(View.VISIBLE);
+        if (returnOffline || web == null) {
+            if (offlineView != null) offlineView.setVisibility(View.VISIBLE);
+        } else {
+            web.setVisibility(View.VISIBLE);
+            updateLoginSwitchButton(web.getUrl());
+        }
     }
 
     private void clearBoundServer() {
-        if (!publicMode) return;
+        if (!publicMode || setupProbing || setupCommitLocked) return;
+        setupProbeSeq++;
+        startupProbeSeq++;
+        startupVerified = false;
         hideKeyboard();
-        getPreferences(MODE_PRIVATE).edit().remove("origin").apply();
+        getPreferences(MODE_PRIVATE).edit()
+                .remove(PREF_ORIGIN)
+                .putBoolean(PREF_PENDING_RESET, true)
+                .commit();
         origin = "";
-        destroyWeb();
-        showSetup(false);
+        showSetup(false, false);
+        startWebDataReset(null);
+    }
+
+    private void startWebDataReset(Runnable onComplete) {
+        final int seq = ++resetSeq;
+        resetInFlight = true;
+        clearCacheOnNextAttach = true;
+        pendingAfterReset = onComplete;
+
+        getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_PENDING_RESET, true).commit();
+        destroyWeb(false);
+
+        WebStorage.getInstance().deleteAllData();
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.removeSessionCookies(null);
+        cookies.removeAllCookies(removed -> {
+            // Persist the empty cookie store so a later relaunch cannot revive old sessions.
+            cookies.flush();
+            WebStorage.getInstance().deleteAllData();
+            if (seq != resetSeq || isFinishing() || isDestroyed()) {
+                return;
+            }
+            getPreferences(MODE_PRIVATE).edit().remove(PREF_PENDING_RESET).apply();
+            resetInFlight = false;
+            Runnable next = pendingAfterReset;
+            pendingAfterReset = null;
+            if (next != null) {
+                next.run();
+            }
+        });
+    }
+
+    private void runStartupCompatibilityProbe() {
+        if (!publicMode || origin == null || origin.isEmpty() || resetInFlight || isPendingReset()) {
+            return;
+        }
+        final String expectedOrigin = origin;
+        final int seq = ++startupProbeSeq;
+        new Thread(() -> {
+            ServerOrigin.ProbeResult result = ServerOrigin.probeLogin(expectedOrigin);
+            runOnUiThread(() -> {
+                if (seq != startupProbeSeq || isFinishing() || isDestroyed()) return;
+                if (!expectedOrigin.equals(origin) || resetInFlight) return;
+                if (result.isOk()) {
+                    startupVerified = true;
+                } else if (result.isDefinitivelyIncompatible()) {
+                    showError(incompatibleOverlayTitle(result), incompatibleOverlayDetail(result));
+                }
+            });
+        }, "folo-origin-check").start();
+    }
+
+    private void setSetupBusy(boolean probing, boolean commitLocked) {
+        setupProbing = probing;
+        setupCommitLocked = commitLocked;
+        if (setupField != null) {
+            setupField.setEnabled(!probing);
+            setupField.setAlpha(probing ? 0.65f : 1f);
+        }
+        if (setupSubmitButton != null) {
+            setupSubmitButton.setEnabled(!probing);
+            setupSubmitButton.setAlpha(probing ? 0.72f : 1f);
+            setupSubmitButton.setText(probing
+                    ? (commitLocked ? "正在切换服务器…" : "正在验证服务器…")
+                    : "连接阅读器");
+        }
+        if (setupCancelButton != null) {
+            setupCancelButton.setEnabled(!commitLocked);
+            setupCancelButton.setAlpha(commitLocked ? 0.55f : 1f);
+        }
+        if (setupClearButton != null) {
+            setupClearButton.setEnabled(!probing);
+            setupClearButton.setAlpha(probing ? 0.55f : 1f);
+        }
+    }
+
+    private void showSetupError(String message) {
+        if (setupError != null) {
+            setupError.setText(message);
+            setupError.setVisibility(View.VISIBLE);
+        }
     }
 
     private void clearSetupError() {
@@ -565,15 +882,71 @@ public final class ReaderActivity extends Activity {
 
     private void retryLoad() {
         if (offlineView != null) offlineView.setVisibility(View.GONE);
+        hasCommittedPage = false;
         if (web != null) {
             web.setVisibility(View.VISIBLE);
             web.loadUrl(origin + "/mobile");
         }
+        if (publicMode && !startupVerified) {
+            runStartupCompatibilityProbe();
+        }
     }
 
     private void flushCookiesIfSameOrigin(String url) {
-        if (origin != null && !origin.isEmpty() && ServerOrigin.isSameOrigin(origin, url)) {
+        if (!resetInFlight && !isPendingReset()
+                && origin != null && !origin.isEmpty()
+                && ServerOrigin.isSameOrigin(origin, url)) {
             CookieManager.getInstance().flush();
+        }
+    }
+
+    private void updateLoginSwitchButton(String url) {
+        if (!publicMode || loginSwitchButton == null) return;
+        boolean show = web != null
+                && web.getVisibility() == View.VISIBLE
+                && !isOfflineVisible()
+                && !isSetupVisible()
+                && origin != null && !origin.isEmpty()
+                && ServerOrigin.hasPath(origin, url, "/login");
+        loginSwitchButton.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean isPendingReset() {
+        return getPreferences(MODE_PRIVATE).getBoolean(PREF_PENDING_RESET, false);
+    }
+
+    private boolean isOfflineVisible() {
+        return offlineView != null && offlineView.getVisibility() == View.VISIBLE;
+    }
+
+    private boolean isSetupVisible() {
+        return setupView != null && setupView.getVisibility() == View.VISIBLE;
+    }
+
+    private static boolean isSwitchIntent(Intent intent) {
+        return intent != null && ACTION_SWITCH_SERVER.equals(intent.getAction());
+    }
+
+    private void syncServerSwitchShortcut() {
+        try {
+            ShortcutManager sm = getSystemService(ShortcutManager.class);
+            if (sm == null) return;
+            if (!publicMode) {
+                sm.removeDynamicShortcuts(Collections.singletonList(SHORTCUT_SWITCH_SERVER));
+                return;
+            }
+            Intent intent = new Intent(this, ReaderActivity.class)
+                    .setAction(ACTION_SWITCH_SERVER)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            ShortcutInfo shortcut = new ShortcutInfo.Builder(this, SHORTCUT_SWITCH_SERVER)
+                    .setShortLabel("更换服务器")
+                    .setLongLabel("更换阅读器服务器")
+                    .setIcon(Icon.createWithResource(this, R.drawable.reader))
+                    .setIntent(intent)
+                    .build();
+            sm.setDynamicShortcuts(Collections.singletonList(shortcut));
+        } catch (RuntimeException ignored) {
+            // Ignore launcher shortcut failures on restricted profiles or OEM builds.
         }
     }
 
@@ -683,6 +1056,15 @@ public final class ReaderActivity extends Activity {
         return new RippleDrawable(ColorStateList.valueOf(ripple), null, mask);
     }
 
+    private Drawable pillButtonBackground() {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(nightMode ? COLOR_DARK_PAPER : COLOR_LIGHT_PAPER);
+        fill.setCornerRadius(dp(18));
+        fill.setStroke(dp(1), nightMode ? COLOR_DARK_LINE : COLOR_LIGHT_LINE);
+        int ripple = nightMode ? 0x22FFFFFF : 0x16000000;
+        return new RippleDrawable(ColorStateList.valueOf(ripple), fill, null);
+    }
+
     private int inkColor() {
         return nightMode ? COLOR_DARK_INK : COLOR_LIGHT_INK;
     }
@@ -727,6 +1109,48 @@ public final class ReaderActivity extends Activity {
         }
     }
 
+    private String probeErrorMessage(ServerOrigin.ProbeResult result) {
+        if (result == null || result.status == null) {
+            return "无法验证服务器，请检查地址和网络后重试";
+        }
+        switch (result.status) {
+            case INCOMPATIBLE_REDIRECT:
+                return "服务器发生了跳转（HTTP " + result.httpCode + "），请确认填写的是可直接访问的 Folo Free 根地址";
+            case INCOMPATIBLE_HTTP:
+                return "该地址不是兼容的 Folo Free 服务（HTTP " + result.httpCode + "）";
+            case INCOMPATIBLE_CONTENT:
+                return "该地址不是兼容的 Folo Free 服务，请检查地址是否正确";
+            case SERVER_ERROR:
+                return "服务器暂时异常（HTTP " + result.httpCode + "），请稍后重试";
+            case TLS_ERROR:
+                return "HTTPS 证书校验失败，请检查服务器证书配置";
+            case TIMEOUT:
+                return "连接服务器超时，请检查地址和网络后重试";
+            case DNS_ERROR:
+                return "无法解析该域名，请检查地址和网络连接";
+            case NETWORK_ERROR:
+            default:
+                return "无法连接到服务器，请检查地址和网络后重试";
+        }
+    }
+
+    private String incompatibleOverlayTitle(ServerOrigin.ProbeResult result) {
+        if (result.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_REDIRECT) {
+            return "服务器发生了跳转（HTTP " + result.httpCode + "）";
+        }
+        if (result.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_HTTP) {
+            return "页面无法访问（HTTP " + result.httpCode + "）";
+        }
+        return "当前服务器不兼容";
+    }
+
+    private String incompatibleOverlayDetail(ServerOrigin.ProbeResult result) {
+        if (result.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_REDIRECT) {
+            return "该地址未直接返回 Folo Free 登录页，请检查或更换服务器";
+        }
+        return "该地址不是兼容的 Folo Free 服务，请检查或更换服务器";
+    }
+
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -742,11 +1166,21 @@ public final class ReaderActivity extends Activity {
         }
     }
 
-    private void offline() {
+    private void showError(String title, String detail) {
+        errorTitleText = title != null && !title.isEmpty() ? title : "暂时无法连接阅读器";
+        errorDetailText = detail != null ? detail : "";
+        if (offlineTitle != null) offlineTitle.setText(errorTitleText);
+        if (offlineDetail != null) {
+            offlineDetail.setText(errorDetailText);
+            offlineDetail.setVisibility(errorDetailText.isEmpty() ? View.GONE : View.VISIBLE);
+        }
         if (offlineHostHint != null) offlineHostHint.setText(origin);
         if (web != null) web.setVisibility(View.INVISIBLE);
-        if (setupView == null || setupView.getVisibility() != View.VISIBLE) {
+        updateLoginSwitchButton(null);
+        if (!isSetupVisible()) {
             if (offlineView != null) offlineView.setVisibility(View.VISIBLE);
+        } else if (setupBoundMode) {
+            setupReturnToOffline = true;
         }
     }
 
@@ -759,15 +1193,16 @@ public final class ReaderActivity extends Activity {
             pending = null;
         } else if (request == EXPORT && file != null && origin != null && !origin.isEmpty()) {
             Uri target = file;
-            String cookie = CookieManager.getInstance().getCookie(origin + "/");
-            if (cookie != null) new Thread(() -> exportSubscriptions(target, cookie)).start();
+            String exportOrigin = origin;
+            String cookie = CookieManager.getInstance().getCookie(exportOrigin + "/");
+            if (cookie != null) new Thread(() -> exportSubscriptions(exportOrigin, target, cookie)).start();
         }
     }
 
-    private void exportSubscriptions(Uri target, String cookie) {
+    private void exportSubscriptions(String exportOrigin, Uri target, String cookie) {
         HttpsURLConnection conn = null;
         try {
-            conn = (HttpsURLConnection) new URL(origin + "/subscriptions/export").openConnection();
+            conn = (HttpsURLConnection) new URL(exportOrigin + "/subscriptions/export").openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Cookie", cookie);
             conn.setConnectTimeout(15000);
@@ -794,7 +1229,8 @@ public final class ReaderActivity extends Activity {
     }
 
     private void navigateBack() {
-        if (setupView != null && setupView.getVisibility() == View.VISIBLE) {
+        if (isSetupVisible()) {
+            if (setupCommitLocked) return;
             if (setupBoundMode) {
                 cancelSetup();
             } else {
@@ -810,17 +1246,22 @@ public final class ReaderActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (web != null) {
+        if (web != null && !resetInFlight && !isPendingReset()) {
             out.putString(STATE_ORIGIN, origin);
             web.saveState(out);
         }
-        boolean setupShowing = setupView != null && setupView.getVisibility() == View.VISIBLE;
-        if (offlineView != null && (offlineView.getVisibility() == View.VISIBLE
-                || (setupShowing && setupBoundMode))) {
+        out.putBoolean(STATE_STARTUP_VERIFIED, startupVerified);
+        boolean setupShowing = isSetupVisible();
+        boolean offlineActive = isOfflineVisible() || (setupShowing && setupBoundMode && setupReturnToOffline);
+        if (offlineActive) {
             out.putBoolean(STATE_OFFLINE, true);
+            out.putString(STATE_ERROR_TITLE, errorTitleText);
+            out.putString(STATE_ERROR_DETAIL, errorDetailText);
         }
         if (setupShowing) {
             out.putBoolean(STATE_SETUP_VISIBLE, true);
+            out.putBoolean(STATE_SETUP_BOUND, setupBoundMode);
+            out.putBoolean(STATE_SETUP_RETURN_OFFLINE, setupReturnToOffline);
             out.putString(STATE_SETUP_INPUT, setupField.getText().toString());
             if (setupError.getVisibility() == View.VISIBLE) {
                 out.putString(STATE_SETUP_ERROR, setupError.getText().toString());
@@ -829,13 +1270,17 @@ public final class ReaderActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        CookieManager.getInstance().flush();
+        if (!resetInFlight && !isPendingReset()) {
+            CookieManager.getInstance().flush();
+        }
         if (web != null) web.onPause();
         super.onPause();
     }
 
     @Override protected void onStop() {
-        CookieManager.getInstance().flush();
+        if (!resetInFlight && !isPendingReset()) {
+            CookieManager.getInstance().flush();
+        }
         super.onStop();
     }
 
@@ -844,22 +1289,33 @@ public final class ReaderActivity extends Activity {
         if (web != null) web.onResume();
     }
 
-    private void destroyWeb() {
+    private void destroyWeb(boolean flushCookies) {
         if (web != null) {
-            CookieManager.getInstance().flush();
+            if (flushCookies) {
+                CookieManager.getInstance().flush();
+            } else {
+                web.clearCache(true);
+                web.clearHistory();
+                web.clearFormData();
+            }
             web.stopLoading();
             if (root != null) root.removeView(web);
             web.destroy();
             web = null;
         }
+        updateLoginSwitchButton(null);
     }
 
     @Override protected void onDestroy() {
+        setupProbeSeq++;
+        startupProbeSeq++;
+        resetSeq++;
+        pendingAfterReset = null;
         if (pending != null) {
             pending.onReceiveValue(null);
             pending = null;
         }
-        destroyWeb();
+        destroyWeb(!resetInFlight && !isPendingReset());
         super.onDestroy();
     }
 
