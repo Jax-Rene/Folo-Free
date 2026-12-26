@@ -43,19 +43,46 @@ vi.mock("@/src/lib/kv", () => ({
 
 const release = { status: "ready", code: 5, name: "0.6.8", size: 100_000_000 }
 const session = `folo-selfhost.session_token=${"a".repeat(64)}`
-const githubRelease = {
-  tag: "v1.0.4",
-  version: "1.0.4",
-  name: "Folo Free v1.0.4",
-  url: "https://github.com/Jax-Rene/Folo-Free/releases/tag/v1.0.4",
-  notes: "New release",
-  assets: {
-    android: {
-      name: "Folo-Free-Android.apk",
-      size: 50_000_000,
-      url: "https://github.com/Jax-Rene/Folo-Free/releases/download/v1.0.4/Folo-Free-Android.apk",
-    },
-  },
+const makeGitHubRelease = (
+  options: {
+    tag?: string
+    version?: string
+    url?: string
+    assetName?: string | null
+    assetUrl?: string
+    macosOnly?: boolean
+  } = {},
+) => {
+  const tag = options.tag ?? "v1.0.4"
+  const version = options.version ?? "1.0.4"
+  const assetName = options.assetName === undefined ? "Folo-Free-Reader.apk" : options.assetName
+  const assets = options.macosOnly
+    ? {
+        macos: {
+          name: "Folo-Free-macOS.zip",
+          size: 1_800_000,
+          url: `https://github.com/Jax-Rene/Folo-Free/releases/download/${tag}/Folo-Free-macOS.zip`,
+        },
+      }
+    : assetName
+      ? {
+          android: {
+            name: assetName,
+            size: 50_000_000,
+            url:
+              options.assetUrl ??
+              `https://github.com/Jax-Rene/Folo-Free/releases/download/${tag}/${assetName}`,
+          },
+        }
+      : {}
+  return {
+    tag,
+    version,
+    name: `Folo Free ${tag}`,
+    url: options.url ?? `https://github.com/Jax-Rene/Folo-Free/releases/tag/${tag}`,
+    notes: "New release",
+    assets,
+  }
 }
 
 describe("signed reader updates", () => {
@@ -194,6 +221,7 @@ describe("signed reader updates", () => {
   })
 
   it("falls back to GitHub Releases when signed directory has no newer APK and prompts once per tag", async () => {
+    const githubRelease = makeGitHubRelease()
     updates.check.mockResolvedValue({ status: "current" })
     qaFetch.mockImplementation(
       async () =>
@@ -211,6 +239,7 @@ describe("signed reader updates", () => {
     })
     expect(alert).toHaveBeenCalledTimes(1)
     expect(alert.mock.calls[0]![0]).toBe("Folo Free v1.0.4")
+    expect(updates.install).not.toHaveBeenCalled()
 
     // Automatic repeat check for same tag does not re-prompt.
     await checkReaderUpdate()
@@ -224,15 +253,117 @@ describe("signed reader updates", () => {
     expect(alert).toHaveBeenCalledTimes(2)
     alert.mock.calls[1]![2][1].onPress()
     expect(openURL).toHaveBeenCalledWith(githubRelease.url)
+    expect(updates.install).not.toHaveBeenCalled()
   })
 
-  it("refuses non-GitHub URLs when opening a GitHub release update", async () => {
+  it("accepts the explicit package-id native reader APK filename on GitHub Releases", async () => {
+    const githubRelease = makeGitHubRelease({
+      tag: "v1.1.2",
+      version: "1.1.2",
+      assetName: "dev.jaxrene.folo.selfhost.reader.apk",
+    })
+    updates.check.mockResolvedValue({ status: "current" })
+    qaFetch.mockResolvedValue(
+      new Response(JSON.stringify({ android: null, github: githubRelease }), { status: 200 }),
+    )
+
+    await checkReaderUpdate()
+    expect(getReaderUpdateState().available).toMatchObject({
+      source: "github",
+      tag: "v1.1.2",
+      version: "1.1.2",
+      url: githubRelease.url,
+    })
+    expect(alert).toHaveBeenCalledTimes(1)
+  })
+
+  it("ignores public Android APK and desktop-only GitHub releases without misleading prompts", async () => {
+    updates.check.mockResolvedValue({ status: "current" })
+
+    // Public APK from an older server must not trigger a reader update prompt.
+    const publicRelease = makeGitHubRelease({
+      tag: "v1.1.2",
+      version: "1.1.2",
+      assetName: "Folo-Free-Android.apk",
+    })
+    qaFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ android: null, github: publicRelease }), { status: 200 }),
+    )
+    await checkReaderUpdate()
+    expect(getReaderUpdateState().available).toBeNull()
+    expect(alert).not.toHaveBeenCalled()
+    await checkReaderUpdate("manual")
+    expect(getReaderUpdateState().available).toBeNull()
+    expect(alert).toHaveBeenCalledExactlyOnceWith("Folo Free", "update.reader.current")
+
+    // Desktop-only release with no Android APK must also be ignored.
+    alert.mockClear()
+    clearStagedReader()
+    const macosOnlyRelease = makeGitHubRelease({
+      tag: "v1.1.3",
+      version: "1.1.3",
+      macosOnly: true,
+    })
+    qaFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ android: null, github: macosOnlyRelease }), { status: 200 }),
+    )
+    await checkReaderUpdate()
+    expect(getReaderUpdateState().available).toBeNull()
+    expect(alert).not.toHaveBeenCalled()
+  })
+
+  it("ignores GitHub releases with fuzzy names, mismatched download URLs, or mismatched version semantics", async () => {
+    updates.check.mockResolvedValue({ status: "current" })
+    const invalidReleases = [
+      makeGitHubRelease({ assetName: "Folo-Free-Reader-beta.apk" }),
+      makeGitHubRelease({
+        assetName: "Folo-Free-Reader.apk",
+        assetUrl:
+          "https://github.com/Jax-Rene/Folo-Free/releases/download/v1.0.4/Folo-Free-Android.apk",
+      }),
+      makeGitHubRelease({
+        tag: "v1.0.4",
+        version: "1.0.4",
+        assetName: "Folo-Free-Reader.apk",
+        assetUrl:
+          "https://github.com/Jax-Rene/Folo-Free/releases/download/v1.0.3/Folo-Free-Reader.apk",
+      }),
+      makeGitHubRelease({
+        tag: "v1.0.4",
+        version: "1.0.5",
+        assetName: "Folo-Free-Reader.apk",
+      }),
+    ]
+
+    for (const invalid of invalidReleases) {
+      clearStagedReader()
+      qaFetch.mockResolvedValueOnce(
+        new Response(JSON.stringify({ android: null, github: invalid }), { status: 200 }),
+      )
+      await checkReaderUpdate()
+      expect(getReaderUpdateState().available).toBeNull()
+      expect(alert).not.toHaveBeenCalled()
+    }
+  })
+
+  it("refuses non-GitHub and non-release-page URLs when opening a GitHub release update", async () => {
     await openReaderUpdateUrl({
       source: "github",
       version: "1.0.4",
       tag: "v1.0.4",
       name: "Bad",
       url: "https://evil.example/payload.apk",
+      downloadUrl:
+        "https://github.com/Jax-Rene/Folo-Free/releases/download/v1.0.4/Folo-Free-Reader.apk",
+    })
+    await openReaderUpdateUrl({
+      source: "github",
+      version: "1.0.4",
+      tag: "v1.0.4",
+      name: "Direct APK",
+      url: "https://github.com/Jax-Rene/Folo-Free/releases/download/v1.0.4/Folo-Free-Reader.apk",
     })
     expect(openURL).not.toHaveBeenCalled()
   })
