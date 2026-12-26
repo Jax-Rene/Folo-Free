@@ -812,7 +812,7 @@ public final class ReaderActivity extends Activity {
             if (seq != resetSeq || isFinishing() || isDestroyed()) {
                 return;
             }
-            getPreferences(MODE_PRIVATE).edit().remove(PREF_PENDING_RESET).apply();
+            getPreferences(MODE_PRIVATE).edit().remove(PREF_PENDING_RESET).commit();
             resetInFlight = false;
             Runnable next = pendingAfterReset;
             pendingAfterReset = null;

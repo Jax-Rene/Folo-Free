@@ -23,6 +23,15 @@ const disposeResponseBody = (response: { body?: { cancel?: () => unknown } | nul
   }
 }
 
+const isExpectedOriginUrl = (url: string | undefined, origin: string) => {
+  if (!url) return true
+  try {
+    return new URL(url).origin === origin
+  } catch {
+    return false
+  }
+}
+
 // Check compatibility before storing the address or asking for credentials.
 export async function checkQAOrigin(input: string): Promise<QAOriginProbeResult> {
   const origin = parseQAOrigin(input)
@@ -34,11 +43,14 @@ export async function checkQAOrigin(input: string): Promise<QAOriginProbeResult>
         "expo-origin": `${selfhostQAScheme}://`,
       },
       credentials: "omit",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10000),
     })
     const isCompatible =
-      response.status === 401 && response.headers.get("x-folo-native") === selfhostQANativeHeader
+      response.status === 401 &&
+      !response.redirected &&
+      isExpectedOriginUrl(response.url, origin) &&
+      response.headers.get("x-folo-native") === selfhostQANativeHeader
     disposeResponseBody(response)
     if (isCompatible) {
       return { ok: true, origin }
