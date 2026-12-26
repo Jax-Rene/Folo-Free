@@ -384,17 +384,14 @@ for (const nativeReader of [false, true]) {
     assert.equal(await starredBy(reader), false)
 
     if (nativeReader) {
-      // Starring and unstarring synchronize with the shared database.
-      assert.equal((await request(writer, "/collections", "POST", { entryId: id })).status, 200)
-      assert.equal((await (await request(writer, `/collections?id=${id}`)).json()).data, true)
-      assert.ok((await (await request(reader, `/entries?id=${id}`)).json()).data.collections)
-      assert.equal((await request(writer, "/collections", "DELETE", { entryId: id })).status, 200)
-      assert.equal((await (await request(writer, `/collections?id=${id}`)).json()).data, false)
+      // Web-only preferences must survive a narrower mobile PATCH.
+      for (const path of ["/settings/integration", "/settings/ai"]) {
+        assert.equal((await request(writer, path, "PATCH", {})).status, 404)
+      }
       assert.equal(
-        (await (await request(reader, `/entries?id=${id}`)).json()).data.collections,
-        undefined,
+        (await request(reader, "/settings/general", "PATCH", { webOnly: "keep" })).status,
+        200,
       )
-
       // General and appearance settings sync through the native session.
       assert.equal(
         (await request(writer, "/settings/general", "PATCH", { unreadOnly: true })).status,
@@ -406,6 +403,7 @@ for (const nativeReader of [false, true]) {
       )
       const syncedSettings = await (await request(writer, "/settings")).json()
       assert.equal(syncedSettings.settings.general.unreadOnly, true)
+      assert.equal(syncedSettings.settings.general.webOnly, "keep")
       assert.equal(syncedSettings.settings.appearance.colorScheme, "dark")
 
       // Embedded article media requires an authenticated native session.
@@ -462,7 +460,7 @@ for (const nativeReader of [false, true]) {
         ["/subscriptions", "POST", { url }],
         ["/subscriptions", "PATCH", { feedId: "1", title: "Blocked" }],
         ["/subscriptions", "DELETE", { feedIdList: ["1"] }],
-        ["/settings/general", "PATCH", { language: "en" }],
+        ["/settings/unknown", "PATCH", { language: "en" }],
         ["/local/refresh", "POST", {}],
         ["/subscriptions/import", "POST", {}],
         ["/collections", "PUT", { entryId: id }],

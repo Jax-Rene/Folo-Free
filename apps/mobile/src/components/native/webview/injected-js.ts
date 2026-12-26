@@ -125,9 +125,11 @@ export const atStart = readerBridge + imageProxyFallback
  */
 export const createSelfhostMediaBridge = (origin: string) => `
 ;(() => {
-  const mediaPrefix = ${JSON.stringify(`${origin}/media/`)}
-  const cache = new Map()
-  const pending = new Set()
+  const mediaPrefix = ${JSON.stringify(`${origin.replace(/\/+$/, "")}/media/`)}
+  const allowedDataUriPattern = /^data:image\\/(?:png|jpeg|webp|avif|gif);base64,/i
+  const maxPendingUrls = 64
+  const pendingTtlMs = 30000
+  const pending = new Map()
 
   const requestHeight = () => {
     const root = document.querySelector("#root")
@@ -137,25 +139,55 @@ export const createSelfhostMediaBridge = (origin: string) => `
     }
   }
 
+  const clearPendingState = (img) => {
+    if (img.dataset && "selfhostMediaSrc" in img.dataset) {
+      delete img.dataset.selfhostMediaSrc
+    }
+    img.removeAttribute?.("data-selfhost-media-src")
+  }
+
+  const prunePending = (now) => {
+    for (const [key, startedAt] of pending) {
+      if (now - startedAt >= pendingTtlMs) {
+        pending.delete(key)
+      }
+    }
+    while (pending.size >= maxPendingUrls) {
+      const oldest = pending.keys().next().value
+      if (oldest === undefined) break
+      pending.delete(oldest)
+    }
+  }
+
   const processImage = (img) => {
     if (!img || img.tagName !== "IMG") return
-    const src = (img.getAttribute("src") || "").trim()
-    if (!src.startsWith(mediaPrefix)) return
-
-    img.removeAttribute("crossorigin")
-    img.dataset.selfhostMediaSrc = src
-
-    const cached = cache.get(src)
-    if (cached) {
-      img.setAttribute("src", cached)
+    const rawSrc = img.getAttribute("src")
+    if (rawSrc === null) return
+    const src = rawSrc.trim()
+    if (!src || !src.startsWith(mediaPrefix)) {
+      // Clear any stale pending marker when an element is reused for a normal or empty source
+      clearPendingState(img)
       return
     }
 
+    img.removeAttribute("crossorigin")
+    img.dataset.selfhostMediaSrc = src
     img.removeAttribute("src")
-    if (pending.has(src)) return
-    pending.add(src)
+
+    const now = Date.now()
+    const startedAt = pending.get(src)
+    if (startedAt !== undefined) {
+      if (now - startedAt < pendingTtlMs) return
+      pending.delete(src)
+    }
+
+    const messageHandler = window.webkit?.messageHandlers?.message
+    if (!messageHandler || typeof messageHandler.postMessage !== "function") return
+
+    prunePending(now)
+    pending.set(src, now)
     try {
-      window.webkit?.messageHandlers?.message?.postMessage?.(
+      messageHandler.postMessage(
         JSON.stringify({ type: "loadSelfhostMedia", payload: { url: src } }),
       )
     } catch {
@@ -176,13 +208,19 @@ export const createSelfhostMediaBridge = (origin: string) => `
 
   window.__FO_RESOLVE_SELFHOST_MEDIA__ = (url, dataUri) => {
     pending.delete(url)
-    if (typeof dataUri !== "string" || !dataUri.startsWith("data:image/")) return
-    cache.set(url, dataUri)
+    const isValidDataUri = typeof dataUri === "string" && allowedDataUriPattern.test(dataUri)
     document.querySelectorAll("img[data-selfhost-media-src]").forEach((img) => {
-      if (img.dataset.selfhostMediaSrc === url) {
-        img.addEventListener("load", requestHeight, { once: true })
-        img.setAttribute("src", dataUri)
+      if (img.dataset?.selfhostMediaSrc !== url) return
+      const currentSrc = (img.getAttribute("src") || "").trim()
+      // Only update elements still waiting for this exact media URL
+      if (currentSrc && currentSrc !== url) {
+        clearPendingState(img)
+        return
       }
+      clearPendingState(img)
+      if (!isValidDataUri) return
+      img.addEventListener("load", requestHeight, { once: true })
+      img.setAttribute("src", dataUri)
     })
   }
 
