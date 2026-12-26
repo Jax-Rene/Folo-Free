@@ -3,6 +3,8 @@ import { buildSelfhostImageHeaders } from "./image-source"
 export const MAX_SELFHOST_MEDIA_BYTES = 8 * 1024 * 1024
 export const MAX_SELFHOST_MEDIA_CACHE_ENTRIES = 24
 export const MAX_SELFHOST_MEDIA_CACHE_BYTES = 16 * 1024 * 1024
+// Keep below the injected WebView media bridge TTL (30s) so timed-out requests settle cleanly
+export const SELFHOST_MEDIA_TIMEOUT_MS = 20_000
 
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -141,6 +143,7 @@ export type SelfhostMediaFailureReason =
   | "unsupported_type"
   | "too_large"
   | "empty"
+  | "timeout"
   | "network_error"
 
 export type SelfhostMediaFetchOutcome =
@@ -159,6 +162,220 @@ export type SelfhostMediaFetchOptions = {
   nativeHeader: string
   expoOrigin: string
   maxBytes?: number
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+class SelfhostMediaTimeoutError extends Error {
+  constructor() {
+    super("Timed out fetching self-hosted media")
+    this.name = "SelfhostMediaTimeoutError"
+  }
+}
+
+class SelfhostMediaAbortedError extends Error {
+  constructor() {
+    super("Aborted fetching self-hosted media")
+    this.name = "SelfhostMediaAbortedError"
+  }
+}
+
+type MediaDeadline = {
+  readonly signal: AbortSignal
+  isTimedOut: () => boolean
+  isAborted: () => boolean
+  race: <T>(promise: Promise<T>) => Promise<T>
+  dispose: () => void
+}
+
+const createMediaDeadline = (timeoutMs: number, externalSignal?: AbortSignal): MediaDeadline => {
+  const controller = new AbortController()
+  let timedOut = false
+  let aborted = false
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  let rejectSettlement: ((error: Error) => void) | null = null
+  const settlementPromise = new Promise<never>((_resolve, reject) => {
+    rejectSettlement = reject
+  })
+  // Prevent unhandled rejection when no race is awaiting settlementPromise
+  settlementPromise.catch(() => {})
+
+  const settleWith = (error: Error, isTimeout: boolean) => {
+    if (settled) return
+    settled = true
+    if (isTimeout) {
+      timedOut = true
+    } else {
+      aborted = true
+    }
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    controller.abort()
+    rejectSettlement?.(error)
+  }
+
+  const onExternalAbort = () => {
+    settleWith(new SelfhostMediaAbortedError(), false)
+  }
+
+  if (externalSignal?.aborted) {
+    onExternalAbort()
+  } else {
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true })
+    timer = setTimeout(() => {
+      settleWith(new SelfhostMediaTimeoutError(), true)
+    }, timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    isAborted: () => aborted,
+    race: <T>(promise: Promise<T>): Promise<T> => {
+      // Suppress unhandled rejection on the losing promise if the deadline settles first
+      promise.catch(() => {})
+      if (timedOut) {
+        return Promise.reject(new SelfhostMediaTimeoutError())
+      }
+      if (aborted) {
+        return Promise.reject(new SelfhostMediaAbortedError())
+      }
+      return Promise.race([promise, settlementPromise])
+    },
+    dispose: () => {
+      settled = true
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      externalSignal?.removeEventListener("abort", onExternalAbort)
+    },
+  }
+}
+
+const cancelResponseBody = (
+  response: { body?: { cancel?: () => unknown } | null } | null | undefined,
+) => {
+  try {
+    const body = response?.body
+    if (body && typeof body.cancel === "function") {
+      void Promise.resolve(body.cancel()).catch(() => {})
+    }
+  } catch {
+    // Ignore body cancellation errors when the stream is already locked or closed
+  }
+}
+
+const readResponseBytes = async (
+  response: Response,
+  maxBytes: number,
+  deadline: MediaDeadline,
+): Promise<
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: "empty" | "too_large" | "timeout" | "network_error" }
+> => {
+  const body = response.body
+  if (body && typeof body.getReader === "function") {
+    let reader: ReturnType<typeof body.getReader>
+    try {
+      reader = body.getReader()
+    } catch {
+      cancelResponseBody(response)
+      return { ok: false, reason: "network_error" }
+    }
+
+    const cancelReader = () => {
+      try {
+        void Promise.resolve(reader.cancel()).catch(() => {})
+      } catch {
+        // Ignore stream cancellation errors
+      }
+    }
+
+    const chunks: Uint8Array[] = []
+    let totalBytes = 0
+    try {
+      while (true) {
+        const readResult = await deadline.race(reader.read())
+        if (deadline.isTimedOut()) {
+          cancelReader()
+          return { ok: false, reason: "timeout" }
+        }
+        if (deadline.isAborted()) {
+          cancelReader()
+          return { ok: false, reason: "network_error" }
+        }
+        if (readResult.done) break
+        const value = readResult.value
+        if (!value || value.byteLength === 0) continue
+
+        totalBytes += value.byteLength
+        if (totalBytes > maxBytes) {
+          cancelReader()
+          return { ok: false, reason: "too_large" }
+        }
+        chunks.push(value)
+      }
+    } catch (error) {
+      cancelReader()
+      if (error instanceof SelfhostMediaTimeoutError || deadline.isTimedOut()) {
+        return { ok: false, reason: "timeout" }
+      }
+      return { ok: false, reason: "network_error" }
+    } finally {
+      try {
+        reader.releaseLock()
+      } catch {
+        // Ignore if lock was already released or stream is mid-cancel
+      }
+    }
+
+    if (totalBytes === 0) {
+      return { ok: false, reason: "empty" }
+    }
+
+    const firstChunk = chunks[0]
+    if (chunks.length === 1 && firstChunk) {
+      return { ok: true, bytes: firstChunk }
+    }
+    const combined = new Uint8Array(totalBytes)
+    let offset = 0
+    for (const chunk of chunks) {
+      combined.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return { ok: true, bytes: combined }
+  }
+
+  let buffer: ArrayBuffer
+  try {
+    buffer = await deadline.race(response.arrayBuffer())
+  } catch (error) {
+    cancelResponseBody(response)
+    if (error instanceof SelfhostMediaTimeoutError || deadline.isTimedOut()) {
+      return { ok: false, reason: "timeout" }
+    }
+    return { ok: false, reason: "network_error" }
+  }
+
+  if (deadline.isTimedOut()) {
+    return { ok: false, reason: "timeout" }
+  }
+  if (deadline.isAborted()) {
+    return { ok: false, reason: "network_error" }
+  }
+  if (buffer.byteLength === 0) {
+    return { ok: false, reason: "empty" }
+  }
+  if (buffer.byteLength > maxBytes) {
+    return { ok: false, reason: "too_large" }
+  }
+
+  return { ok: true, bytes: new Uint8Array(buffer) }
 }
 
 const readCookieSafely = async (getCookie: SelfhostMediaCookieProvider): Promise<string> => {
@@ -178,6 +395,8 @@ export const fetchSelfhostProtectedMediaOutcome = async ({
   nativeHeader,
   expoOrigin,
   maxBytes = MAX_SELFHOST_MEDIA_BYTES,
+  timeoutMs = SELFHOST_MEDIA_TIMEOUT_MS,
+  signal,
 }: SelfhostMediaFetchOptions): Promise<SelfhostMediaFetchOutcome> => {
   const resolvedUrl = resolveSelfhostProtectedMediaUrl(url, origin, isSelfhost)
   if (!resolvedUrl || !origin) {
@@ -190,82 +409,126 @@ export const fetchSelfhostProtectedMediaOutcome = async ({
     return { ok: false, reason: "unauthenticated" }
   }
 
+  if (signal?.aborted) {
+    return { ok: false, reason: "network_error" }
+  }
+
   const headers = buildSelfhostImageHeaders({
     cookie,
     nativeHeader,
     expoOrigin,
   })
 
-  let response: Response
-  try {
-    response = await fetchFn(resolvedUrl, {
-      headers,
-      credentials: "omit",
-      redirect: "error",
-    })
-  } catch {
-    return { ok: false, reason: "network_error" }
-  }
+  const effectiveTimeoutMs =
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : SELFHOST_MEDIA_TIMEOUT_MS
+  const deadline = createMediaDeadline(effectiveTimeoutMs, signal)
 
-  // Defense in depth: never accept redirects or cross-origin final URLs
-  if (response.redirected || (response.status >= 300 && response.status < 400)) {
-    return { ok: false, reason: "redirected", status: response.status }
-  }
-  if (response.url) {
+  try {
+    let response: Response
     try {
-      if (new URL(response.url).origin !== expectedOrigin) {
-        return { ok: false, reason: "redirected", status: response.status }
+      const fetchPromise = Promise.resolve(
+        fetchFn(resolvedUrl, {
+          headers,
+          credentials: "omit",
+          redirect: "error",
+          signal: deadline.signal,
+        }),
+      )
+      // Dispose the body if fetchFn ignores abort and resolves after the deadline
+      void fetchPromise.then(
+        (lateResponse) => {
+          if (deadline.isTimedOut() || deadline.isAborted()) {
+            cancelResponseBody(lateResponse)
+          }
+        },
+        () => {},
+      )
+      response = await deadline.race(fetchPromise)
+    } catch (error) {
+      if (error instanceof SelfhostMediaTimeoutError || deadline.isTimedOut()) {
+        return { ok: false, reason: "timeout" }
       }
-    } catch {
+      return { ok: false, reason: "network_error" }
+    }
+
+    if (deadline.isTimedOut()) {
+      cancelResponseBody(response)
+      return { ok: false, reason: "timeout" }
+    }
+    if (deadline.isAborted()) {
+      cancelResponseBody(response)
+      return { ok: false, reason: "network_error" }
+    }
+
+    // Defense in depth: never accept redirects or cross-origin final URLs
+    if (response.redirected || (response.status >= 300 && response.status < 400)) {
+      cancelResponseBody(response)
       return { ok: false, reason: "redirected", status: response.status }
     }
-  }
-
-  if (response.status === 401 || response.status === 403) {
-    return { ok: false, reason: "unauthorized", status: response.status }
-  }
-  if (!response.ok) {
-    return { ok: false, reason: "http_error", status: response.status }
-  }
-
-  const parsedType = parseAllowedSelfhostImageType(response.headers.get("content-type"))
-  if (!parsedType) {
-    return { ok: false, reason: "unsupported_type" }
-  }
-
-  const contentLengthHeader = response.headers.get("content-length")
-  if (contentLengthHeader) {
-    const declaredLength = Number(contentLengthHeader)
-    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-      return { ok: false, reason: "too_large" }
+    if (response.url) {
+      try {
+        if (new URL(response.url).origin !== expectedOrigin) {
+          cancelResponseBody(response)
+          return { ok: false, reason: "redirected", status: response.status }
+        }
+      } catch {
+        cancelResponseBody(response)
+        return { ok: false, reason: "redirected", status: response.status }
+      }
     }
-  }
 
-  let buffer: ArrayBuffer
-  try {
-    buffer = await response.arrayBuffer()
-  } catch {
-    return { ok: false, reason: "network_error" }
-  }
+    if (response.status === 401 || response.status === 403) {
+      cancelResponseBody(response)
+      return { ok: false, reason: "unauthorized", status: response.status }
+    }
+    if (!response.ok) {
+      cancelResponseBody(response)
+      return { ok: false, reason: "http_error", status: response.status }
+    }
 
-  if (buffer.byteLength === 0) {
-    return { ok: false, reason: "empty" }
-  }
-  if (buffer.byteLength > maxBytes) {
-    return { ok: false, reason: "too_large" }
-  }
+    const parsedType = parseAllowedSelfhostImageType(response.headers.get("content-type"))
+    if (!parsedType) {
+      cancelResponseBody(response)
+      return { ok: false, reason: "unsupported_type" }
+    }
 
-  const base64 = bytesToBase64(new Uint8Array(buffer))
-  return {
-    ok: true,
-    media: {
-      url: resolvedUrl,
-      base64,
-      mimeType: parsedType.mimeType,
-      extension: parsedType.extension,
-      byteLength: buffer.byteLength,
-      dataUri: `data:${parsedType.mimeType};base64,${base64}`,
-    },
+    const contentLengthHeader = response.headers.get("content-length")
+    if (contentLengthHeader) {
+      const declaredLength = Number(contentLengthHeader)
+      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        cancelResponseBody(response)
+        return { ok: false, reason: "too_large" }
+      }
+    }
+
+    const bodyResult = await readResponseBytes(response, maxBytes, deadline)
+    if (!bodyResult.ok) {
+      return bodyResult
+    }
+
+    if (deadline.isTimedOut()) {
+      return { ok: false, reason: "timeout" }
+    }
+    if (deadline.isAborted()) {
+      return { ok: false, reason: "network_error" }
+    }
+
+    const base64 = bytesToBase64(bodyResult.bytes)
+    return {
+      ok: true,
+      media: {
+        url: resolvedUrl,
+        base64,
+        mimeType: parsedType.mimeType,
+        extension: parsedType.extension,
+        byteLength: bodyResult.bytes.byteLength,
+        dataUri: `data:${parsedType.mimeType};base64,${base64}`,
+      },
+    }
+  } finally {
+    deadline.dispose()
   }
 }
 
@@ -294,6 +557,9 @@ const formatMediaFailureMessage = (
     }
     case "ineligible": {
       return "Invalid self-hosted media URL"
+    }
+    case "timeout": {
+      return "Timed out fetching self-hosted media"
     }
     case "network_error": {
       return "Failed to fetch self-hosted media"
@@ -339,6 +605,7 @@ export type SelfhostMediaLoaderOptions = {
   maxEntryBytes?: number
   maxCacheBytes?: number
   maxCacheEntries?: number
+  timeoutMs?: number
 }
 
 export type SelfhostMediaDataUriLoader = {
@@ -357,10 +624,12 @@ export const createSelfhostMediaDataUriLoader = (
   const maxEntryBytes = options.maxEntryBytes ?? MAX_SELFHOST_MEDIA_BYTES
   const maxCacheBytes = options.maxCacheBytes ?? MAX_SELFHOST_MEDIA_CACHE_BYTES
   const maxCacheEntries = options.maxCacheEntries ?? MAX_SELFHOST_MEDIA_CACHE_ENTRIES
+  const timeoutMs = options.timeoutMs ?? SELFHOST_MEDIA_TIMEOUT_MS
 
   let activeScope: string | null = null
   let scopeGeneration = 0
   let totalCachedBytes = 0
+  let scopeController = new AbortController()
   const cache = new Map<string, { dataUri: string; bytes: number }>()
   const inFlight = new Map<string, Promise<string | null>>()
 
@@ -370,6 +639,9 @@ export const createSelfhostMediaDataUriLoader = (
     totalCachedBytes = 0
     scopeGeneration += 1
     activeScope = nextScope
+    const previousController = scopeController
+    scopeController = new AbortController()
+    previousController.abort()
   }
 
   const syncScope = (cookie: string): boolean => {
@@ -430,6 +702,7 @@ export const createSelfhostMediaDataUriLoader = (
     if (existing) return existing
 
     const generation = scopeGeneration
+    const scopeSignal = scopeController.signal
     const task = (async (): Promise<string | null> => {
       const outcome = await fetchSelfhostProtectedMediaOutcome({
         url: resolvedUrl,
@@ -440,6 +713,8 @@ export const createSelfhostMediaDataUriLoader = (
         nativeHeader: options.nativeHeader,
         expoOrigin: options.expoOrigin,
         maxBytes: maxEntryBytes,
+        timeoutMs,
+        signal: scopeSignal,
       })
 
       if (!outcome.ok) {

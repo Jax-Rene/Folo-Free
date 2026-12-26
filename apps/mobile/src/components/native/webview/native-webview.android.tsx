@@ -9,7 +9,7 @@ import { runOnJS, runOnUI } from "react-native-reanimated"
 import type { WebViewNavigation, WebViewProps } from "react-native-webview"
 import WebView from "react-native-webview"
 
-import { getCookie } from "@/src/lib/auth"
+import { getCookie, onAuthClear } from "@/src/lib/auth"
 import { openLink } from "@/src/lib/native"
 import { isSelfhostQA, selfhostQAOrigin } from "@/src/lib/selfhost-config"
 import { createSelfhostMediaDataUriLoader } from "@/src/lib/selfhost-media"
@@ -27,6 +27,7 @@ const selfhostMediaLoader = createSelfhostMediaDataUriLoader({
   nativeHeader: selfhostQANativeHeader,
   expoOrigin: `${selfhostQAScheme}://`,
 })
+onAuthClear(selfhostMediaLoader.clear)
 
 type WebViewRef = WebView<WebViewProps>
 

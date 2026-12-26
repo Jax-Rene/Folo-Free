@@ -45,10 +45,12 @@ const password = randomUUID()
 const email = `${randomUUID()}@example.org`
 const rss =
   "<rss version='2.0'><channel><title>Fixture</title><link>https://example.org</link><item><guid>fixture-one</guid><title>Isolated article</title><description>Rendered fixture paragraph</description><link>https://example.org/article</link></item></channel></rss>"
+const secondRss =
+  "<rss version='2.0'><channel><title>Second</title><link>https://example.org/two</link><item><guid>fixture-two</guid><title>Second article</title><description>Second fixture paragraph</description><link>https://example.org/article-two</link></item></channel></rss>"
 const store = new Store(":memory:", async (url) => ({
   url,
   type: "text/xml",
-  bytes: Buffer.from(rss),
+  bytes: Buffer.from(url.endsWith("/second.xml") ? secondRss : rss),
 }))
 let browser, server
 try {
@@ -273,6 +275,268 @@ try {
     await expect(page.locator("#list .item:not(.seen)")).toContainText("Isolated article")
     await exerciseDevice({ server, origin, crt, password, page })
   }
+  // Verify WebView 101 sRGB typography fallback covers all light and dark prose tokens.
+  const rendererCss = readFileSync(
+    join(import.meta.dirname, "../../apps/mobile/web-app/html-renderer/src/index.css"),
+    "utf8",
+  )
+  const fallbackMatch = rendererCss.match(
+    /@supports\s+not\s*\(\s*color:\s*oklch\([^)]*\)\s*\)\s*\{([\s\S]*?)\n\}/,
+  )
+  assert.ok(fallbackMatch, "missing WebView 101 sRGB @supports fallback")
+  const darkSplit = fallbackMatch[1].split(/@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)\s*\{/)
+  assert.equal(darkSplit.length, 2, "expected light and dark sRGB fallback blocks")
+  const requiredProseVars = [
+    "--tw-prose-body",
+    "--tw-prose-headings",
+    "--tw-prose-bold",
+    "--tw-prose-quotes",
+    "--tw-prose-quote-borders",
+    "--tw-prose-lead",
+    "--tw-prose-links",
+    "--tw-prose-code",
+    "--tw-prose-pre-code",
+    "--tw-prose-pre-bg",
+    "--tw-prose-captions",
+    "--tw-prose-counters",
+    "--tw-prose-bullets",
+    "--tw-prose-hr",
+    "--tw-prose-th-borders",
+    "--tw-prose-td-borders",
+  ]
+  for (const [mode, css] of [
+    ["light", darkSplit[0]],
+    ["dark", darkSplit[1]],
+  ]) {
+    const resolved = new Map()
+    for (const name of requiredProseVars) {
+      const match = css.match(new RegExp(`(?:^|[\\s{;])${name}\\s*:\\s*([^;]+);`))
+      assert.ok(match, `missing ${mode} fallback for ${name}`)
+      const value = match[1].trim()
+      assert.match(value, /^#[0-9a-f]{3,8}$/i, `${mode} ${name} must be sRGB hex`)
+      resolved.set(name, value.toLowerCase())
+    }
+    assert.notEqual(
+      resolved.get("--tw-prose-pre-code"),
+      resolved.get("--tw-prose-pre-bg"),
+      `${mode} code block foreground and background must differ`,
+    )
+  }
+  console.log("PASS WebView 101 sRGB typography fallback covers light and dark prose tokens")
+
+  // Verify stale async mark/save/open settlements cannot pollute a newly opened article.
+  const defer = () => {
+    let resolve
+    const promise = new Promise((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+  const flushBrowser = () => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 20)))
+  await store.subscribe({
+    url: "https://example.org/second.xml",
+    title: "Second reader",
+    category: "",
+  })
+  store.db.prepare("UPDATE articles SET seen = 0").run()
+  await page.goto(`${origin}/mobile`)
+  const itemA = page.locator("#list .item", { hasText: "Isolated article" })
+  const itemB = page.locator("#list .item", { hasText: "Second article" })
+  await expect(page.locator("#list .item:not(.seen)")).toHaveCount(2)
+
+  // 1) Stale auto-mark on open must not set error output or unlock #read on article B.
+  const readAStarted = defer()
+  const readARelease = defer()
+  const readBStarted = defer()
+  const readBRelease = defer()
+  let postReadCount = 0
+  const autoMarkRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    postReadCount++
+    if (postReadCount === 1) {
+      readAStarted.resolve()
+      await readARelease.promise
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "stale auto-mark boom" }),
+      })
+    }
+    if (postReadCount === 2) {
+      readBStarted.resolve()
+      await readBRelease.promise
+      return route.continue()
+    }
+    return route.fallback()
+  }
+  await page.route(`${origin}/reads`, autoMarkRoute)
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await readAStarted.promise
+  await expect(page.locator("#read")).toBeDisabled()
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await readBStarted.promise
+  await expect(page.locator("#read")).toBeDisabled()
+  const readAFailed = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/reads" &&
+      res.request().method() === "POST" &&
+      res.status() === 500,
+  )
+  readARelease.resolve()
+  await readAFailed
+  await flushBrowser()
+  await expect(page.locator("dialog output")).toHaveText("")
+  await expect(page.locator("#read")).toBeDisabled()
+  readBRelease.resolve()
+  await expect(page.locator("#read")).toBeEnabled()
+  await expect(page.locator("#read")).toHaveText("标为未读")
+  await expect(page.locator("dialog output")).toHaveText("")
+  await page.unroute(`${origin}/reads`, autoMarkRoute)
+
+  // 2) Stale #read toggle and #save must not leave A disabled, set A output, or unlock A #save.
+  store.db.prepare("UPDATE articles SET seen = 1").run()
+  const unreadBStarted = defer()
+  const unreadBRelease = defer()
+  const toggleRoute = async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback()
+    unreadBStarted.resolve()
+    await unreadBRelease.promise
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "stale toggle boom" }),
+    })
+  }
+  const saveBStarted = defer()
+  const saveBRelease = defer()
+  const saveAStarted = defer()
+  const saveARelease = defer()
+  let postCollectionCount = 0
+  const saveRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    postCollectionCount++
+    if (postCollectionCount === 1) {
+      saveBStarted.resolve()
+      await saveBRelease.promise
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "stale save boom" }),
+      })
+    }
+    if (postCollectionCount === 2) {
+      saveAStarted.resolve()
+      await saveARelease.promise
+      return route.continue()
+    }
+    return route.fallback()
+  }
+  await page.route(`${origin}/reads`, toggleRoute)
+  await page.route(`${origin}/collections`, saveRoute)
+  await page.locator("#read").click()
+  await unreadBStarted.promise
+  await expect(page.locator("#read")).toBeDisabled()
+  await page.locator("#save").click()
+  await saveBStarted.promise
+  await expect(page.locator("#save")).toBeDisabled()
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await expect(page.locator("#read")).toBeEnabled()
+  await expect(page.locator("#save")).toBeEnabled()
+  await page.locator("#save").click()
+  await saveAStarted.promise
+  await expect(page.locator("#save")).toBeDisabled()
+  const unreadBFailed = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/reads" &&
+      res.request().method() === "DELETE" &&
+      res.status() === 500,
+  )
+  const saveBFailed = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/collections" &&
+      res.request().method() === "POST" &&
+      res.status() === 500,
+  )
+  unreadBRelease.resolve()
+  saveBRelease.resolve()
+  await Promise.all([unreadBFailed, saveBFailed])
+  await flushBrowser()
+  await expect(page.locator("dialog output")).toHaveText("")
+  await expect(page.locator("#save")).toBeDisabled()
+  await expect(page.locator("#read")).toBeEnabled()
+  saveARelease.resolve()
+  await expect(page.locator("#save")).toBeEnabled()
+  await expect(page.locator("#save")).toHaveAttribute("aria-pressed", "true")
+  await expect(page.locator("#save")).toContainText("已收藏")
+  await expect(page.locator("dialog output")).toHaveText("")
+  await page.unroute(`${origin}/reads`, toggleRoute)
+  await page.unroute(`${origin}/collections`, saveRoute)
+
+  // Current article failure still reports error and re-enables the button.
+  const currentSaveFailRoute = async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback()
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "current save fail" }),
+    })
+  }
+  await page.route(`${origin}/collections`, currentSaveFailRoute)
+  await page.locator("#save").click()
+  await expect(page.locator("dialog output")).toContainText("current save fail")
+  await expect(page.locator("dialog output")).toHaveClass(/error/)
+  await expect(page.locator("#save")).toBeEnabled()
+  await expect(page.locator("#save")).toHaveAttribute("aria-pressed", "true")
+  await page.unroute(`${origin}/collections`, currentSaveFailRoute)
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+
+  // 3) Stale /entries open failure must not overwrite article B output or list status.
+  const entryAStarted = defer()
+  const entryARelease = defer()
+  let getEntryCount = 0
+  const staleOpenRoute = async (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    getEntryCount++
+    if (getEntryCount === 1) {
+      entryAStarted.resolve()
+      await entryARelease.promise
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "stale open boom" }),
+      })
+    }
+    return route.continue()
+  }
+  await page.route(`${origin}/entries?*`, staleOpenRoute)
+  await itemA.click()
+  await entryAStarted.promise
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  const entryAFailed = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/entries" &&
+      res.request().method() === "GET" &&
+      res.status() === 500,
+  )
+  entryARelease.resolve()
+  await entryAFailed
+  await flushBrowser()
+  await expect(page.locator("dialog output")).toHaveText("")
+  await expect(page.locator("#status")).toHaveText("")
+  await page.unroute(`${origin}/entries?*`, staleOpenRoute)
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemA).toBeEnabled()
+  console.log("PASS stale async mark/save/open guards on mobile reader")
 } finally {
   hooks.deregister()
   await browser?.close()

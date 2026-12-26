@@ -1,5 +1,16 @@
 package dev.jaxrene.folofree;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
 /**
  * Standalone plain-Java regression test for ServerOrigin (no Android SDK or JUnit required).
  * Compile and run with:
@@ -12,11 +23,16 @@ public final class ServerOriginTest {
 
     private ServerOriginTest() {}
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         testValidOrigins();
         testRejectedOrigins();
         testOriginPinning();
         testExactEndpoint();
+        testHasPath();
+        testLoginHtmlCompatibility();
+        testHtmlContentType();
+        testReadBoundedUtf8();
+        testProbeLoginConnection();
         System.out.println("ServerOriginTest OK (" + passed + " checks)");
     }
 
@@ -146,6 +162,226 @@ public final class ServerOriginTest {
                 customPortOrigin,
                 "https://reader.example.com/subscriptions/export",
                 "/subscriptions/export"));
+    }
+
+    private static void testHasPath() {
+        String defaultOrigin = "https://reader.example.com";
+        assertTrue(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com/login", "/login"));
+        assertTrue(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com:443/login", "/login"));
+        assertTrue(ServerOrigin.hasPath(defaultOrigin, "HTTPS://READER.EXAMPLE.COM/login?next=%2Fmobile", "/login"));
+        assertTrue(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com/login#top", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com/login/sub", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com/login2", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com:8443/login", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "http://reader.example.com/login", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "https://user@reader.example.com/login", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "https://reader.example.com\\@evil.com/login", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, "https://evil.com/login", "/login"));
+        assertFalse(ServerOrigin.hasPath(defaultOrigin, null, "/login"));
+
+        String customPortOrigin = "https://reader.example.com:8443";
+        assertTrue(ServerOrigin.hasPath(customPortOrigin, "https://reader.example.com:8443/login?r=1", "/login"));
+        assertFalse(ServerOrigin.hasPath(customPortOrigin, "https://reader.example.com/login", "/login"));
+    }
+
+    private static void testLoginHtmlCompatibility() {
+        String currentLoginHtml = "<!doctype html><html lang=\"zh-CN\"><head>"
+                + "<title>Folo Free \u00b7 \u767b\u5f55</title>"
+                + "<script defer src=\"/local/app.js\"></script></head>"
+                + "<body class=\"login\"><main><form id=\"login\">"
+                + "<div class=\"brand\">Folo Free</div></form></main></body></html>";
+        assertTrue(ServerOrigin.isCompatibleLoginHtml(currentLoginHtml));
+
+        // v1.0.3+ minimal markers without any nativeReader flag or custom header.
+        String minimalV103 = "<title>Folo Free</title><script src=\"/local/app.js\"></script><form id=\"login\"></form>";
+        assertTrue(ServerOrigin.isCompatibleLoginHtml(minimalV103));
+
+        assertFalse(ServerOrigin.isCompatibleLoginHtml(null));
+        assertFalse(ServerOrigin.isCompatibleLoginHtml(""));
+        assertFalse(ServerOrigin.isCompatibleLoginHtml("<html><title>Welcome to nginx!</title></html>"));
+        assertFalse(ServerOrigin.isCompatibleLoginHtml("<title>Other</title><script src=\"/local/app.js\"></script><form id=\"login\"></form>"));
+        assertFalse(ServerOrigin.isCompatibleLoginHtml("<title>Folo Free</title><script src=\"/app.js\"></script><form id=\"login\"></form>"));
+        assertFalse(ServerOrigin.isCompatibleLoginHtml("<title>Folo Free</title><script src=\"/local/app.js\"></script><form id=\"signin\"></form>"));
+    }
+
+    private static void testHtmlContentType() {
+        assertTrue(ServerOrigin.isHtmlContentType("text/html"));
+        assertTrue(ServerOrigin.isHtmlContentType("text/html; charset=utf-8"));
+        assertTrue(ServerOrigin.isHtmlContentType("  TEXT/HTML ; charset=UTF-8 "));
+        assertTrue(ServerOrigin.isHtmlContentType("application/xhtml+xml; charset=utf-8"));
+        assertFalse(ServerOrigin.isHtmlContentType(null));
+        assertFalse(ServerOrigin.isHtmlContentType(""));
+        assertFalse(ServerOrigin.isHtmlContentType("text/plain"));
+        assertFalse(ServerOrigin.isHtmlContentType("application/json; charset=utf-8"));
+        assertFalse(ServerOrigin.isHtmlContentType("image/png"));
+        assertFalse(ServerOrigin.isHtmlContentType("text/html-custom"));
+    }
+
+    private static void testReadBoundedUtf8() throws Exception {
+        long future = System.nanoTime() + 10_000_000_000L;
+        byte[] small = "Folo Free".getBytes(StandardCharsets.UTF_8);
+        String smallOut = ServerOrigin.readBoundedUtf8(new ByteArrayInputStream(small), 64, future);
+        assertTrue("Folo Free".equals(smallOut));
+
+        byte[] large = repeat('x', 20000).getBytes(StandardCharsets.UTF_8);
+        CountingInputStream counting = new CountingInputStream(new ByteArrayInputStream(large));
+        String capped = ServerOrigin.readBoundedUtf8(counting, 1024, future);
+        assertTrue(capped.length() == 1024);
+        assertTrue(counting.bytesRead == 1024);
+
+        boolean timedOut = false;
+        try {
+            ServerOrigin.readBoundedUtf8(
+                    new ByteArrayInputStream(small), 64, System.nanoTime() - 1L);
+        } catch (SocketTimeoutException expected) {
+            timedOut = true;
+        }
+        assertTrue(timedOut);
+    }
+
+    private static void testProbeLoginConnection() throws Exception {
+        String validHtml = "<!doctype html><title>Folo Free</title>"
+                + "<script defer src=\"/local/app.js\"></script><form id=\"login\"></form>";
+
+        StubHttpURLConnection okConn = new StubHttpURLConnection(
+                200, "text/html; charset=utf-8", validHtml.getBytes(StandardCharsets.UTF_8));
+        ServerOrigin.ProbeResult ok = ServerOrigin.inspectLoginConnection(
+                okConn, 8000, 8000, 12000L, 65536);
+        assertTrue(ok.isOk());
+        assertFalse(ok.isDefinitivelyIncompatible());
+        assertTrue(ok.httpCode == 200);
+        assertTrue("GET".equals(okConn.getRequestMethod()));
+        assertFalse(okConn.getInstanceFollowRedirects());
+        assertFalse(okConn.getUseCaches());
+        assertTrue(okConn.getConnectTimeout() == 8000);
+        assertTrue(okConn.getReadTimeout() == 8000);
+        assertFalse(okConn.headers.containsKey("cookie"));
+        assertFalse(okConn.headers.containsKey("authorization"));
+        assertTrue(okConn.headers.size() == 2);
+
+        StubHttpURLConnection wrongHtml = new StubHttpURLConnection(
+                200, "text/html", "<html><body>Hello world</body></html>".getBytes(StandardCharsets.UTF_8));
+        ServerOrigin.ProbeResult wrongContent = ServerOrigin.inspectLoginConnection(
+                wrongHtml, 8000, 8000, 12000L, 65536);
+        assertTrue(wrongContent.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_CONTENT);
+        assertTrue(wrongContent.isDefinitivelyIncompatible());
+
+        // Non-HTML responses must fail before reading the body.
+        StubHttpURLConnection jsonConn = new StubHttpURLConnection(
+                200, "application/json", validHtml.getBytes(StandardCharsets.UTF_8));
+        ServerOrigin.ProbeResult jsonRes = ServerOrigin.inspectLoginConnection(
+                jsonConn, 8000, 8000, 12000L, 65536);
+        assertTrue(jsonRes.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_CONTENT);
+        assertTrue(jsonConn.stream.bytesRead == 0);
+
+        // Redirects must never be followed and are classified as incompatible.
+        for (int redirectCode : new int[]{301, 302, 303, 307, 308}) {
+            StubHttpURLConnection redirConn = new StubHttpURLConnection(
+                    redirectCode, "text/html", validHtml.getBytes(StandardCharsets.UTF_8));
+            ServerOrigin.ProbeResult redirRes = ServerOrigin.inspectLoginConnection(
+                    redirConn, 8000, 8000, 12000L, 65536);
+            assertTrue(redirRes.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_REDIRECT);
+            assertTrue(redirRes.httpCode == redirectCode);
+            assertTrue(redirRes.isDefinitivelyIncompatible());
+            assertTrue(redirConn.stream.bytesRead == 0);
+        }
+
+        // 4xx responses are classified as incompatible without reading body.
+        for (int clientCode : new int[]{400, 401, 403, 404}) {
+            StubHttpURLConnection clientConn = new StubHttpURLConnection(
+                    clientCode, "text/html", validHtml.getBytes(StandardCharsets.UTF_8));
+            ServerOrigin.ProbeResult clientRes = ServerOrigin.inspectLoginConnection(
+                    clientConn, 8000, 8000, 12000L, 65536);
+            assertTrue(clientRes.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_HTTP);
+            assertTrue(clientRes.httpCode == clientCode);
+            assertTrue(clientRes.isDefinitivelyIncompatible());
+            assertTrue(clientConn.stream.bytesRead == 0);
+        }
+
+        // 5xx responses are transient server errors, not definitive incompatibility.
+        for (int serverCode : new int[]{500, 502, 503}) {
+            StubHttpURLConnection serverConn = new StubHttpURLConnection(
+                    serverCode, "text/html", new byte[0]);
+            ServerOrigin.ProbeResult serverRes = ServerOrigin.inspectLoginConnection(
+                    serverConn, 8000, 8000, 12000L, 65536);
+            assertTrue(serverRes.status == ServerOrigin.ProbeStatus.SERVER_ERROR);
+            assertTrue(serverRes.httpCode == serverCode);
+            assertFalse(serverRes.isDefinitivelyIncompatible());
+        }
+
+        // Oversized responses must stop at maxBytes.
+        byte[] oversized = (repeat('a', 10000) + validHtml).getBytes(StandardCharsets.UTF_8);
+        StubHttpURLConnection bigConn = new StubHttpURLConnection(200, "text/html", oversized);
+        ServerOrigin.ProbeResult bigRes = ServerOrigin.inspectLoginConnection(
+                bigConn, 8000, 8000, 12000L, 4096);
+        assertTrue(bigRes.status == ServerOrigin.ProbeStatus.INCOMPATIBLE_CONTENT);
+        assertTrue(bigConn.stream.bytesRead == 4096);
+
+        // Invalid or non-HTTPS origin fails immediately without network I/O.
+        assertTrue(ServerOrigin.probeLogin("http://reader.example.com").status
+                == ServerOrigin.ProbeStatus.INCOMPATIBLE_CONTENT);
+        assertTrue(ServerOrigin.probeLogin("not-an-origin").status
+                == ServerOrigin.ProbeStatus.INCOMPATIBLE_CONTENT);
+    }
+
+    private static final class CountingInputStream extends InputStream {
+        private final InputStream delegate;
+        int bytesRead;
+
+        CountingInputStream(InputStream delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override public int read() throws IOException {
+            int b = delegate.read();
+            if (b != -1) bytesRead++;
+            return b;
+        }
+
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            int n = delegate.read(b, off, len);
+            if (n > 0) bytesRead += n;
+            return n;
+        }
+    }
+
+    private static final class StubHttpURLConnection extends HttpURLConnection {
+        private final int status;
+        private final String contentType;
+        final CountingInputStream stream;
+        final Map<String, String> headers = new HashMap<>();
+
+        StubHttpURLConnection(int status, String contentType, byte[] body) throws IOException {
+            super(new URL("https://reader.example.com/login"));
+            this.status = status;
+            this.contentType = contentType;
+            this.stream = new CountingInputStream(new ByteArrayInputStream(body));
+        }
+
+        @Override public void setRequestProperty(String key, String value) {
+            super.setRequestProperty(key, value);
+            if (key != null) headers.put(key.toLowerCase(Locale.ROOT), value);
+        }
+
+        @Override public int getResponseCode() {
+            return status;
+        }
+
+        @Override public String getContentType() {
+            return contentType;
+        }
+
+        @Override public InputStream getInputStream() {
+            return stream;
+        }
+
+        @Override public void disconnect() {}
+
+        @Override public boolean usingProxy() {
+            return false;
+        }
+
+        @Override public void connect() {}
     }
 
     private static void assertValid(String input, String expected) {

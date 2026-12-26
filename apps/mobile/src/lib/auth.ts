@@ -48,6 +48,28 @@ const COOKIE_HEADER_CACHE_TTL_MS = 30_000
 const clearCachedCookieHeader = () => {
   cachedCookieHeader = null
 }
+const authClearListeners = new Set<() => void>()
+
+/**
+ * Registers a callback invoked when auth state is cleared or the active session changes.
+ * Returns an unsubscribe function.
+ */
+export const onAuthClear = (listener: () => void): (() => void) => {
+  authClearListeners.add(listener)
+  return () => {
+    authClearListeners.delete(listener)
+  }
+}
+
+const notifyAuthClearListeners = () => {
+  for (const listener of authClearListeners) {
+    try {
+      listener()
+    } catch (error) {
+      console.warn("[auth] Auth clear listener failed:", error)
+    }
+  }
+}
 /**
  * Set while signing out, which ends in a reload with an empty database. The session's queries
  * are not loaded again before it: without the session the server would only refuse them.
@@ -149,6 +171,7 @@ const authCookieStorage = createSessionAwareAuthCookieStorage({
   onSessionChange() {
     clearCachedCookieHeader()
     bumpAuthStateRevision()
+    notifyAuthClearListeners()
     // Whose session it is stays unknown until the session endpoint answers, so queued changes
     // are not sent with it before.
     invalidateSessionUser()
@@ -353,6 +376,8 @@ const clearAuthStorage = async () => {
   }
 
   await Promise.all(keys.map((key) => safeSecureStore.removeItemAsync(key)))
+  clearCachedCookieHeader()
+  notifyAuthClearListeners()
 }
 
 /** Reload with an empty local database; the app then starts over for the current session. */
@@ -394,6 +419,8 @@ let resettingForAnotherAccount = false
 onLocalDataOfAnotherAccount(() => {
   if (resettingForAnotherAccount) return
   resettingForAnotherAccount = true
+  clearCachedCookieHeader()
+  notifyAuthClearListeners()
   Navigation.rootNavigation.popToRoot()
   void resetLocalData("Signed in to another account")
 })
