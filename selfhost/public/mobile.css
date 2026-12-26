@@ -200,7 +200,8 @@ button[aria-pressed="true"],
 select {
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 11em;
+  /* Prevent long source labels from overflowing narrow WebViews without min() */
+  max-width: 100%;
   max-width: min(100%, 11em);
   margin-left: auto;
   text-overflow: ellipsis;
@@ -315,6 +316,13 @@ article {
   line-height: 1.8;
   overflow-wrap: break-word;
   overflow-wrap: anywhere;
+}
+#byline {
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+#byline .byline-date {
+  white-space: nowrap;
 }
 h1 {
   font-size: 1.5rem;

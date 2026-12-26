@@ -35,7 +35,7 @@ async function task(action) {
   try {
     statusBox.textContent = (await action()) || ""
   } catch (e) {
-    statusBox.textContent = e.message
+    statusBox.textContent = (e && e.message) || "操作失败，请重试。"
   } finally {
     buttons.forEach((b) => (b.disabled = false))
   }
@@ -57,15 +57,23 @@ function setChildren(parent, nodes) {
     for (const node of nodes) parent.appendChild(node)
   }
 }
-function readFileText(file) {
-  if (typeof file.text === "function") return file.text()
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "")
-    reader.onerror = () => reject(reader.error || new Error("读取文件失败，请重试。"))
-    reader.onabort = () => reject(new Error("读取文件失败，请重试。"))
-    reader.readAsText(file, "utf-8")
-  })
+const fileReadError = "读取 OPML 文件失败，请重试。"
+async function readFileText(file) {
+  try {
+    if (typeof file.text === "function") {
+      const text = await file.text()
+      return typeof text === "string" ? text : ""
+    }
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "")
+      reader.onerror = () => reject(reader.error)
+      reader.onabort = () => reject(reader.error)
+      reader.readAsText(file, "utf-8")
+    })
+  } catch (cause) {
+    throw new Error(fileReadError, { cause })
+  }
 }
 if ($("#login")) {
   submit("#login", async () => {
@@ -161,7 +169,8 @@ if ($("#login")) {
       if (!file) return
       $("#file").value = ""
       if (file.size > 2097152) throw new Error("OPML 文件不能超过 2 MiB。")
-      const r = await api("/subscriptions/import", "POST", await readFileText(file))
+      const opml = await readFileText(file)
+      const r = await api("/subscriptions/import", "POST", opml)
       await render()
       return `导入 ${r.successfulItems.length} 个，跳过重复 ${r.conflictItems.length} 个，失败 ${
         r.parsedErrorItems.length

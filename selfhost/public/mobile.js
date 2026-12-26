@@ -93,13 +93,11 @@ function setSettingsOpen(open) {
   settingsToggle.setAttribute("aria-expanded", String(open))
 }
 settingsToggle.onclick = () => setSettingsOpen(settingsPanel.hidden)
-function meta(row, includeSaved = true) {
-  const date = new Date(row.entries.publishedAt)
-  return [
-    includeSaved && row.collections && "★ 已收藏",
-    row.feeds.title,
-    date.toLocaleDateString("zh-CN", { month: "short", day: "numeric" }),
-  ]
+function formatDate(publishedAt) {
+  return new Date(publishedAt).toLocaleDateString("zh-CN", { month: "short", day: "numeric" })
+}
+function meta(row) {
+  return [row.collections && "★ 已收藏", row.feeds.title, formatDate(row.entries.publishedAt)]
     .filter(Boolean)
     .join(" · ")
 }
@@ -108,6 +106,18 @@ function element(tag, text, cls) {
   el.textContent = text
   if (cls) el.className = cls
   return el
+}
+function renderByline(item) {
+  const byline = $("#byline")
+  const title = item.feeds.title
+  const date = formatDate(item.entries.publishedAt)
+  setChildren(byline)
+  if (title) {
+    byline.appendChild(document.createTextNode(`${title} `))
+    byline.appendChild(element("span", `· ${date}`, "byline-date"))
+  } else {
+    byline.appendChild(element("span", date, "byline-date"))
+  }
 }
 function nextMutation(id, field) {
   const key = `${field}:${id}`
@@ -176,7 +186,7 @@ function render(row) {
       button.disabled = false
       target = { item, button }
       current = target
-      $("#byline").textContent = meta(item, false)
+      renderByline(item)
       $("h1").textContent = item.entries.title
       // Only the server-sanitized feed body is HTML. Other fields use textContent.
       $("#content").innerHTML = item.entries.content
