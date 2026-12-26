@@ -72,6 +72,12 @@ export const readerBridge = `
         payload: height,
       })
     },
+    adjustScroll: (deltaY) => {
+      send({
+        type: "adjustScroll",
+        payload: deltaY,
+      })
+    },
     previewImage: (data) => {
       send({
         type: "previewImage",
@@ -116,17 +122,22 @@ export const atEnd = `
 ;(() => {
   const root = document.querySelector("#root")
   let ticking = false
+  let lastHeight = 0
   const handleHeight = () => {
     if (ticking) return
     ticking = true
     setTimeout(() => {
       try {
-        window.webkit.messageHandlers.message.postMessage(
-          JSON.stringify({
-            type: "setContentHeight",
-            payload: root?.scrollHeight || document.documentElement.scrollHeight,
-          }),
-        )
+        const nextHeight = root?.scrollHeight || document.documentElement.scrollHeight
+        if (nextHeight > 0 && Math.abs(nextHeight - lastHeight) >= 1) {
+          lastHeight = nextHeight
+          window.webkit.messageHandlers.message.postMessage(
+            JSON.stringify({
+              type: "setContentHeight",
+              payload: nextHeight,
+            }),
+          )
+        }
       } finally {
         ticking = false
       }

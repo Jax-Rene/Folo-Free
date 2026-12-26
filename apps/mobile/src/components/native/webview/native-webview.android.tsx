@@ -36,11 +36,12 @@ export const injectJavaScript = (js: string) => {
 export const NativeWebView: React.ComponentType<
   ViewProps & {
     onContentHeightChange?: (e: { nativeEvent: { height: number } }) => void
+    onScrollDelta?: (e: { deltaY: number }) => void
     onSeekAudio?: (e: { time: number }) => void
     onRendererReady?: () => void
     url?: string
   }
-> = ({ onContentHeightChange, onSeekAudio, onRendererReady }) => {
+> = ({ onContentHeightChange, onScrollDelta, onSeekAudio, onRendererReady }) => {
   const readyRef = useRef(false)
   const notifyReady = useCallback(
     (url: string) => {
@@ -104,6 +105,12 @@ export const NativeWebView: React.ComponentType<
               })
               return
             }
+            case "adjustScroll": {
+              if (typeof parsed.payload === "number" && Number.isFinite(parsed.payload)) {
+                onScrollDelta?.({ deltaY: parsed.payload })
+              }
+              return
+            }
             case "previewImage": {
               const { imageUrls, index } = parsed.payload
               runOnUI(() => {
@@ -135,7 +142,7 @@ export const NativeWebView: React.ComponentType<
             // No default
           }
         },
-        [notifyReady, onContentHeightChange, onSeekAudio, openLightbox],
+        [notifyReady, onContentHeightChange, onScrollDelta, onSeekAudio, openLightbox],
       )}
     />
   )

@@ -10,7 +10,8 @@ import { PortalProvider } from "@gorhom/portal"
 import { useQuery } from "@tanstack/react-query"
 import * as WebBrowser from "expo-web-browser"
 import { atom, useAtomValue, useSetAtom } from "jotai"
-import { use, useCallback, useEffect, useMemo, useState } from "react"
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { ScrollView } from "react-native"
 import { View } from "react-native"
 import type { SharedValue } from "react-native-reanimated"
 import Animated, {
@@ -186,8 +187,24 @@ const EntryReader = ({
   usePrefetchEntryDetail(entryId, isInbox)
   const [bilingual, setBilingual] = useState<BilingualEntry>()
   const [scrollRatio, setScrollRatio] = useState(0)
+  const scrollViewRef = useRef<ScrollView>(null)
+  const webViewTopRef = useRef(0)
   const webViewHeight = useAtomValue(sharedWebViewHeightAtom)
   const { reAnimatedScrollY } = use(ScreenItemContext)
+  const getViewportTopInWebView = useCallback(
+    () => Math.max(0, reAnimatedScrollY.value - webViewTopRef.current),
+    [reAnimatedScrollY],
+  )
+  const handleWebViewScrollDelta = useCallback(
+    (deltaY: number) => {
+      if (Math.abs(deltaY) < 2) return
+      if (reAnimatedScrollY.value <= webViewTopRef.current + 16) return
+      const nextY = Math.max(0, reAnimatedScrollY.value + deltaY)
+      reAnimatedScrollY.value = nextY
+      scrollViewRef.current?.scrollTo({ y: nextY, animated: false })
+    },
+    [reAnimatedScrollY],
+  )
   useAnimatedReaction(
     () => {
       const denom = Math.max(1, webViewHeight)
@@ -242,6 +259,7 @@ const EntryReader = ({
     <EntryContentContext value={ctxValue}>
       <GestureWrapper {...gestureWrapperProps}>
         <SafeNavigationScrollView
+          ref={scrollViewRef}
           Header={<EntryNavigationHeader entryId={entryId} />}
           ScrollViewBottom={<EntryPullUpToNext {...pullUpViewProps} />}
           automaticallyAdjustContentInsets={false}
@@ -280,8 +298,18 @@ const EntryReader = ({
               )}
             </View>
             {entry && (
-              <View className="mt-3 w-full px-5">
-                <EntryContentWebViewWithContext entryId={entryId} bilingualHtml={bilingual?.html} />
+              <View
+                className="mt-3 w-full px-5"
+                onLayout={(e) => {
+                  webViewTopRef.current = e.nativeEvent.layout.y
+                }}
+              >
+                <EntryContentWebViewWithContext
+                  entryId={entryId}
+                  bilingualHtml={bilingual?.html}
+                  getViewportTop={getViewportTopInWebView}
+                  onScrollDelta={handleWebViewScrollDelta}
+                />
               </View>
             )}
             {viewType === FeedViewType.SocialMedia && (
@@ -298,9 +326,13 @@ const EntryReader = ({
 const EntryContentWebViewWithContext = ({
   entryId,
   bilingualHtml,
+  getViewportTop,
+  onScrollDelta,
 }: {
   entryId: string
   bilingualHtml?: string
+  getViewportTop?: () => number
+  onScrollDelta?: (deltaY: number) => void
 }) => {
   const { showReadabilityAtom, showAITranslationAtom, showSourceContentAtom } =
     useEntryContentContext()
@@ -383,6 +415,8 @@ const EntryContentWebViewWithContext = ({
       showReadability={showReadabilityOnce}
       showTranslation={showTranslation}
       bilingualHtml={bilingualHtml}
+      getViewportTop={getViewportTop}
+      onScrollDelta={onScrollDelta}
       // A retry of a failed request keeps its error until it settles, so it counts as pending
       isContentPending={showReadabilityOnce ? readabilityQuery.isFetching : isPending || isFetching}
       onRetry={retryContent}
