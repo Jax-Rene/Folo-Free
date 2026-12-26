@@ -139,6 +139,7 @@ public final class ReaderActivity extends Activity {
     private int resetSeq;
     private boolean clearCacheOnNextAttach;
     private Runnable pendingAfterReset;
+    private final Runnable updateSetupHint = this::updateSetupFieldHint;
     private ValueCallback<Uri[]> pending;
 
     @Override protected void onCreate(Bundle state) {
@@ -500,6 +501,10 @@ public final class ReaderActivity extends Activity {
         card.addView(subtitle, subtitleParams);
 
         setupField = new EditText(this);
+        setupField.setId(View.generateViewId());
+        // Keep manual draft/error restoration; View state restore would fire TextWatcher and clear setupError.
+        setupField.setSaveEnabled(false);
+        subtitle.setLabelFor(setupField.getId());
         setupField.setSingleLine(true);
         setupField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         setupField.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -584,14 +589,21 @@ public final class ReaderActivity extends Activity {
             return false;
         });
         setupField.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (r - l != oldR - oldL) updateSetupFieldHint();
+            if (r - l != oldR - oldL && v == setupField) {
+                // Defer setHint until after the layout pass without capturing the View.
+                v.removeCallbacks(updateSetupHint);
+                v.post(updateSetupHint);
+            }
         });
 
         return scroll;
     }
 
     private void updateSetupFieldHint() {
-        if (setupField == null) return;
+        if (setupField == null || isFinishing() || isDestroyed()
+                || !isSetupVisible() || !setupField.isAttachedToWindow()) {
+            return;
+        }
         int available = setupField.getWidth() - setupField.getCompoundPaddingLeft()
                 - setupField.getCompoundPaddingRight();
         if (available <= 0) return;
@@ -1400,6 +1412,7 @@ public final class ReaderActivity extends Activity {
         startupProbeSeq++;
         resetSeq++;
         pendingAfterReset = null;
+        if (setupField != null) setupField.removeCallbacks(updateSetupHint);
         if (pending != null) {
             pending.onReceiveValue(null);
             pending = null;
