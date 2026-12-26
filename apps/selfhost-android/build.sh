@@ -8,7 +8,7 @@ platform="$sdk/platforms/android-36/android.jar"
 origin=${1%/}
 if [[ "$origin" == --public ]]; then
     origin=""
-elif ! [[ "$origin" =~ ^https://[a-zA-Z0-9.-]+$ ]]; then
+elif ! [[ "$origin" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$ ]]; then
     echo "Expected an HTTPS origin or --public" >&2; exit 1
 fi
 out=$2
@@ -23,7 +23,7 @@ printf '<resources><string name="origin" translatable="false">%s</string></resou
 aapt2 compile --dir "$work/res" -o "$work/res.zip"
 aapt2 link -I "$platform" --manifest AndroidManifest.xml --java "$work" -o "$work/app.apk" "$work/res.zip"
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:all,-options,-deprecation -Werror -bootclasspath "$platform:$sdk/build-tools/36.0.0/core-lambda-stubs.jar" \
-    -d "$work/classes" "$work/dev/jaxrene/folofree/R.java" ReaderActivity.java
+    -d "$work/classes" "$work/dev/jaxrene/folofree/R.java" ReaderActivity.java ServerOrigin.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 d8 --release --lib "$platform" --min-api 26 --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q -0 ../app.apk classes.dex)

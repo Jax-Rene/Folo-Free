@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest"
 
-import { probeQAOrigin, selfhostQAFetch } from "./selfhost-qa"
+import { checkQAOrigin, probeQAOrigin, selfhostQAFetch } from "./selfhost-qa"
 
 const send = vi.hoisted(() => vi.fn<typeof fetch>())
 vi.mock("expo/fetch", () => ({ fetch: send }))
@@ -46,4 +46,37 @@ it("requires a compatible native reader before saving an HTTPS address", async (
   expect(options?.credentials).toBe("omit")
   expect(options?.redirect).toBe("error")
   expect(new Headers(options?.headers).has("cookie")).toBe(false)
+})
+
+it("distinguishes invalid address, incompatible service, and network failure", async () => {
+  send.mockClear()
+  expect(await checkQAOrigin("http://example.org")).toEqual({ ok: false, error: "invalid" })
+  expect(await checkQAOrigin("https://example.org/path")).toEqual({ ok: false, error: "invalid" })
+  expect(send).not.toHaveBeenCalled()
+
+  send.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  expect(await checkQAOrigin("https://example.org")).toEqual({ ok: false, error: "incompatible" })
+
+  send.mockResolvedValueOnce(
+    new Response(null, {
+      status: 401,
+      headers: { "x-folo-native": "other-client" },
+    }),
+  )
+  expect(await checkQAOrigin("https://example.org")).toEqual({ ok: false, error: "incompatible" })
+
+  send.mockRejectedValueOnce(new TypeError("Network request failed"))
+  expect(await checkQAOrigin("https://example.org")).toEqual({ ok: false, error: "network" })
+
+  send.mockResolvedValueOnce(
+    new Response(null, {
+      status: 401,
+      headers: { "x-folo-native": "android-reader-v1" },
+    }),
+  )
+  expect(await checkQAOrigin("https://Example.ORG:443/")).toEqual({
+    ok: true,
+    origin: "https://example.org",
+  })
+  expect(send.mock.lastCall?.[0]).toBe("https://example.org/better-auth/get-session")
 })

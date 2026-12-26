@@ -7,21 +7,40 @@ export { selfhostQAOrigin }
 export const selfhostQAScheme = "folo-selfhost-qa"
 export const selfhostQANativeHeader = "android-reader-v1"
 
+export type QAOriginProbeError = "invalid" | "incompatible" | "network"
+
+export type QAOriginProbeResult =
+  { ok: true; origin: string } | { ok: false; error: QAOriginProbeError }
+
 // Check compatibility before storing the address or asking for credentials.
-export async function probeQAOrigin(input: string) {
+export async function checkQAOrigin(input: string): Promise<QAOriginProbeResult> {
   const origin = parseQAOrigin(input)
-  if (!origin) return false
-  const response = await nativeFetch(`${origin}/better-auth/get-session`, {
-    headers: {
-      "x-folo-native": selfhostQANativeHeader,
-      "expo-origin": `${selfhostQAScheme}://`,
-    },
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-  })
-  await response.text()
-  return response.status === 401 && response.headers.get("x-folo-native") === selfhostQANativeHeader
+  if (!origin) return { ok: false, error: "invalid" }
+  try {
+    const response = await nativeFetch(`${origin}/better-auth/get-session`, {
+      headers: {
+        "x-folo-native": selfhostQANativeHeader,
+        "expo-origin": `${selfhostQAScheme}://`,
+      },
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    })
+    await response.text()
+    if (
+      response.status === 401 &&
+      response.headers.get("x-folo-native") === selfhostQANativeHeader
+    ) {
+      return { ok: true, origin }
+    }
+    return { ok: false, error: "incompatible" }
+  } catch {
+    return { ok: false, error: "network" }
+  }
+}
+
+export async function probeQAOrigin(input: string) {
+  return (await checkQAOrigin(input)).ok
 }
 
 // Keep both the login credentials and the session cookie on the pinned HTTPS endpoint.

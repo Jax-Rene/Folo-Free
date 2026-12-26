@@ -1,12 +1,18 @@
 const $ = (selector) => document.querySelector(selector)
 const dialog = $("dialog")
+const main = $("main")
 const list = $("#list")
 const source = $("#source")
 const statusBox = $("#status")
+const output = $("output")
+const aiButtons = document.querySelectorAll("[data-ai]")
+const settingsToggle = $("#ai-settings-toggle")
+const settingsPanel = $("#ai-settings")
 const pageSize = 30
 let filter = "all"
 let cursor
 let generation = 0
+let openToken = 0
 let current
 let aiRequest
 let translationAbort
@@ -19,26 +25,43 @@ async function request(path, method = "GET", body, signal) {
     body: JSON.stringify(body),
     signal,
   })
-  if (res.status === 401) location.replace("/login")
+  if (res.status === 401) {
+    window.location.replace("/login")
+    throw new Error("登录已过期，请重新登录。")
+  }
   if (!res.ok) {
     if (res.status === 503) {
-      throw new Error("请先在服务器配置 AI 密钥（GEMINI_API_KEY 或 DEEPSEEK_API_KEY）。")
+      throw new Error("未配置 AI 密钥，请先在服务端设置。")
     }
     let detail = ""
     try {
       const errJson = await res.json()
-      if (errJson && typeof errJson.message === "string") detail = errJson.message
+      if (errJson && typeof errJson.message === "string") detail = errJson.message.trim()
     } catch {
       /* ignore */
     }
+    if (detail.length > 100) detail = `${detail.slice(0, 100)}…`
     throw new Error(detail ? `请求失败：${detail}` : "请求失败，请重试。")
   }
   const json = await res.json()
   return json.data ?? json
 }
-function showError(e) {
-  statusBox.textContent = e.message
+function errorText(e) {
+  if (e && e.name === "TypeError") return "网络连接失败，请稍后重试。"
+  return (e && e.message) || "请求失败，请重试。"
 }
+function showError(e) {
+  statusBox.textContent = errorText(e)
+}
+function setOutput(text, isError = false) {
+  output.textContent = text
+  output.classList.toggle("error", Boolean(text && isError))
+}
+function setSettingsOpen(open) {
+  settingsPanel.hidden = !open
+  settingsToggle.setAttribute("aria-expanded", String(open))
+}
+settingsToggle.onclick = () => setSettingsOpen(settingsPanel.hidden)
 function meta(row) {
   const date = new Date(row.entries.publishedAt)
   return [
@@ -64,28 +87,28 @@ function render(row) {
     element("span", row.entries.description, "preview"),
   )
   button.onclick = async () => {
+    const token = ++openToken
     button.disabled = true
     try {
-      const item = await request("/entries?id=" + encodeURIComponent(row.entries.id))
-      if (!button.isConnected) return
+      const item = await request(`/entries?id=${encodeURIComponent(row.entries.id)}`)
+      if (token !== openToken || !button.isConnected) return
       current = { item, button }
       $("#byline").textContent = meta(item)
       $("h1").textContent = item.entries.title
       // Only the server-sanitized feed body is HTML. Other fields use textContent.
       $("#content").innerHTML = item.entries.content
       $("#original").href = item.entries.url
-      $("output").textContent = ""
+      setOutput("")
       $("#abstract").textContent = ""
       $("#translated-title").textContent = ""
+      setSettingsOpen(false)
       for (const button of aiButtons) button.setAttribute("aria-pressed", "false")
       loadLanguages()
       controls()
-      history.pushState({ article: true }, "", "#article")
-      dialog.showModal()
-      dialog.scrollTop = 0
+      openArticle()
       if (!item.read) await mark(current, true)
     } catch (e) {
-      if (dialog.open) $("output").textContent = e.message
+      if (dialog.open) setOutput(errorText(e), true)
       else showError(e)
     } finally {
       button.disabled = false
@@ -141,7 +164,7 @@ async function mark(target, read) {
 }
 $("#read").onclick = () =>
   mark(current, !current.item.read).catch((e) => {
-    $("output").textContent = e.message
+    setOutput(errorText(e), true)
   })
 $("#save").onclick = async () => {
   const target = current
@@ -152,14 +175,13 @@ $("#save").onclick = async () => {
     item.collections = item.collections ? undefined : { createdAt: new Date().toISOString() }
     if (current === target) controls()
   } catch (e) {
-    $("output").textContent = e.message
+    setOutput(errorText(e), true)
   } finally {
     $("#save").disabled = false
   }
 }
-const aiButtons = document.querySelectorAll("[data-ai]")
 function disableAI(disabled) {
-  for (const control of document.querySelectorAll(".actions button, .actions select"))
+  for (const control of document.querySelectorAll("[data-ai], #ai-settings select"))
     control.disabled = disabled
 }
 function resetAI(button) {
@@ -186,9 +208,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
   const signal = translationAbort.signal
   state.inFlight.add(start)
   if (!isPrefetch) {
-    $("output").textContent = state.total
-      ? `正在生成… (${state.translatedCount}/${state.total})`
-      : "正在生成…"
+    setOutput(state.total ? `正在生成… (${state.translatedCount}/${state.total})` : "正在生成…")
   }
   try {
     const result = await request(
@@ -220,7 +240,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
     dialog.scrollTop = scrollTop
     const trButton = document.querySelector("[data-ai=translation]")
     if (trButton) trButton.setAttribute("aria-pressed", "true")
-    $("output").textContent = ""
+    setOutput("")
     if (!isPrefetch && !result.done) {
       const nextSequential = start + translationChunkSize
       const prefetchStart =
@@ -235,7 +255,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
     }
   } catch (e) {
     if (!signal.aborted && translationState === state && !isPrefetch) {
-      $("output").textContent = e.message
+      setOutput(errorText(e), true)
     }
   } finally {
     state.inFlight.delete(start)
@@ -275,7 +295,7 @@ async function loadLanguages() {
       providerSelect.value = activeProvider
       providerSelect.onchange = async () => {
         disableAI(true)
-        $("output").textContent = ""
+        setOutput("")
         try {
           const value = providerSelect.value
           const next = await request("/local/ai-languages", "PATCH", { provider: value })
@@ -286,7 +306,7 @@ async function loadLanguages() {
         } catch (e) {
           if (target !== current) return
           providerSelect.value = activeProvider
-          $("output").textContent = e.message
+          setOutput(errorText(e), true)
         } finally {
           if (target === current) disableAI(false)
         }
@@ -294,13 +314,13 @@ async function loadLanguages() {
     }
     for (const button of aiButtons) {
       const action = button.dataset.ai
-      const select = $("#" + action)
+      const select = $(`#${action}`)
       select.replaceChildren(new Option("默认简中", ""))
       for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code))
       select.value = preferences[action]
       select.onchange = async () => {
         disableAI(true)
-        $("output").textContent = ""
+        setOutput("")
         try {
           const value = select.value
           await request("/local/ai-languages", "PATCH", { action, language: value })
@@ -310,7 +330,7 @@ async function loadLanguages() {
         } catch (e) {
           if (target !== current) return
           select.value = preferences[action]
-          $("output").textContent = e.message
+          setOutput(errorText(e), true)
         } finally {
           if (target === current) disableAI(false)
         }
@@ -318,12 +338,12 @@ async function loadLanguages() {
     }
     disableAI(false)
   } catch (e) {
-    if (target === current) $("output").textContent = e.message
+    if (target === current) setOutput(errorText(e), true)
   }
 }
 for (const button of aiButtons) {
   button.onclick = async () => {
-    $("output").textContent = ""
+    setOutput("")
     if (button.getAttribute("aria-pressed") === "true") return resetAI(button)
     const action = button.dataset.ai
     if (action === "translation") {
@@ -342,7 +362,7 @@ for (const button of aiButtons) {
     aiRequest = new AbortController()
     const signal = aiRequest.signal
     disableAI(true)
-    $("output").textContent = "正在生成…"
+    setOutput("正在生成…")
     try {
       const result = await request(
         "/local/ai",
@@ -350,39 +370,68 @@ for (const button of aiButtons) {
         {
           id: current.item.entries.id,
           action,
-          language: $("#" + action).value || "zh-CN",
+          language: $(`#${action}`).value || "zh-CN",
           provider: $("#provider")?.value || undefined,
         },
         signal,
       )
       if (signal.aborted) return
-      $("output").textContent = ""
+      setOutput("")
       $("#abstract").textContent = result.text
       button.setAttribute("aria-pressed", "true")
     } catch (e) {
-      if (!signal.aborted) $("output").textContent = e.message
+      if (!signal.aborted) setOutput(errorText(e), true)
     } finally {
       if (!signal.aborted) disableAI(false)
     }
   }
 }
-$("#back").onclick = () => history.back()
-dialog.oncancel = (e) => {
-  e.preventDefault()
-  history.back()
+function openArticle() {
+  if (!dialog.open) {
+    dialog.showModal()
+    history.pushState({ article: true }, "", "#article")
+  }
+  document.documentElement.classList.add("article-open")
+  document.body.classList.add("article-open")
+  if (main) main.setAttribute("aria-hidden", "true")
+  dialog.scrollTop = 0
 }
-window.onpopstate = () => {
+function requestClose() {
   if (!dialog.open) return
+  if (history.state && history.state.article) history.back()
+  else dialog.close()
+}
+function finishClose() {
+  openToken++
   aiRequest?.abort()
   cancelTranslation()
-  dialog.close()
-  const { button, item } = current
-  if ((filter === "unread" && item.read) || (filter === "saved" && !item.collections))
+  setSettingsOpen(false)
+  document.documentElement.classList.remove("article-open")
+  document.body.classList.remove("article-open")
+  if (main) main.removeAttribute("aria-hidden")
+  const closed = current
+  current = undefined
+  if (!closed) return
+  const { button, item } = closed
+  if ((filter === "unread" && item.read) || (filter === "saved" && !item.collections)) {
     button.remove()
-  else button.replaceWith(render(item))
+  } else {
+    const next = render(item)
+    button.replaceWith(next)
+    next.focus({ preventScroll: true })
+  }
   if (!list.children.length) load().catch(showError)
 }
-if (location.hash === "#article") history.replaceState(null, "", location.pathname)
+$("#back").onclick = () => requestClose()
+dialog.oncancel = (e) => {
+  e.preventDefault()
+  requestClose()
+}
+dialog.addEventListener("close", finishClose)
+window.onpopstate = () => {
+  if (dialog.open) dialog.close()
+}
+if (window.location.hash === "#article") history.replaceState(null, "", window.location.pathname)
 for (const button of document.querySelectorAll("[data-filter]")) {
   button.onclick = () => {
     filter = button.dataset.filter
@@ -399,7 +448,7 @@ $("#refresh").onclick = async () => {
   try {
     const result = await request("/local/refresh", "POST", {})
     await init()
-    if (result.failed.length) statusBox.textContent = result.failed.length + " 个订阅源更新失败"
+    if (result.failed.length) statusBox.textContent = `${result.failed.length} 个订阅源更新失败`
   } catch (e) {
     showError(e)
   } finally {

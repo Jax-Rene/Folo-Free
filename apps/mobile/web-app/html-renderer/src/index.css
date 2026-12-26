@@ -37,6 +37,31 @@ article td code {
   white-space: nowrap;
 }
 
+/* Fallback sRGB typography colors for older WebViews without oklch() support (e.g. Android WebView 101). */
+@supports not (color: oklch(50% 0 0)) {
+  .prose {
+    --tw-prose-body: #3f3f46;
+    --tw-prose-headings: #18181b;
+    --tw-prose-bold: #18181b;
+    --tw-prose-quotes: #27272a;
+    --tw-prose-lead: #52525b;
+    --tw-prose-links: #1d4ed8;
+    --tw-prose-code: #18181b;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .prose {
+      --tw-prose-body: #e4e4e7;
+      --tw-prose-headings: #ffffff;
+      --tw-prose-bold: #ffffff;
+      --tw-prose-quotes: #d4d4d8;
+      --tw-prose-lead: #a1a1aa;
+      --tw-prose-links: #60a5fa;
+      --tw-prose-code: #f4f4f5;
+    }
+  }
+}
+
 /* Reader text color presets, values are provided inline by the native bridge. */
 .reader-text-color {
   --tw-prose-body: var(--reader-body-light);

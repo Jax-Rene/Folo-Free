@@ -1,17 +1,27 @@
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#fff, #1e1e21);
-  --bg: light-dark(#f7f7f8, #151517);
-  --ink: light-dark(#202126, #f1f1f4);
-  --sub: light-dark(#70717a, #acadb7);
-  --line: light-dark(#e5e5e8, #35353b);
-  --orange: light-dark(#d94b17, #ff8c52);
+  --paper: #fff;
+  --bg: #f7f7f8;
+  --ink: #202126;
+  --sub: #70717a;
+  --line: #e5e5e8;
+  --orange: #d94b17;
   font:
     15px/1.55 system-ui,
     "Noto Sans CJK SC",
     sans-serif;
   background: var(--bg);
   color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1e1e21;
+    --bg: #151517;
+    --ink: #f1f1f4;
+    --sub: #acadb7;
+    --line: #35353b;
+    --orange: #ff8c52;
+  }
 }
 * {
   box-sizing: border-box;
@@ -21,6 +31,10 @@ h1,
 h2,
 p {
   margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
 }
 button,
 input,
@@ -84,7 +98,9 @@ footer,
   gap: 10px;
 }
 nav {
-  height: 72px;
+  min-height: 72px;
+  padding: 12px 0;
+  flex-wrap: wrap;
 }
 .brand {
   font-size: 21px;
@@ -189,7 +205,10 @@ output:not(:empty) {
 }
 dialog {
   width: min(92%, 440px);
-  color: inherit;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow: auto;
+  color: var(--ink);
   padding: 28px;
 }
 dialog::backdrop {
@@ -217,10 +236,12 @@ label input,
   margin-top: 8px;
 }
 .login {
+  min-height: 100vh;
   min-height: 100dvh;
+  padding: 16px 0;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at top, #ff874321, transparent 58%);
+  background: radial-gradient(ellipse at top, #ff874321, transparent 58%), var(--bg);
 }
 .login main {
   max-width: 410px;
@@ -261,6 +282,7 @@ label input,
     width: 100%;
   }
   nav {
+    min-height: 60px;
     gap: 6px;
   }
   .brand {
@@ -268,6 +290,9 @@ label input,
   }
   .back {
     margin-right: 2px;
+  }
+  .login form {
+    padding: 24px 20px;
   }
   button,
   .button {
