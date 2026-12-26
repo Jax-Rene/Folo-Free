@@ -14,6 +14,8 @@ let cursor
 let generation = 0
 let openToken = 0
 let current
+const listRows = new Map()
+const activeMutations = new Map()
 let aiRequest
 let translationAbort
 let translationState
@@ -78,14 +80,63 @@ function element(tag, text, cls) {
   if (cls) el.className = cls
   return el
 }
+function nextMutation(id, field) {
+  const key = `${field}:${id}`
+  const token = Symbol(field)
+  activeMutations.set(key, token)
+  const isLatest = () => activeMutations.get(key) === token
+  return {
+    isLatest,
+    finish: () => {
+      if (isLatest()) activeMutations.delete(key)
+    },
+  }
+}
+function shouldHideRow(row) {
+  return (filter === "unread" && row.read) || (filter === "saved" && !row.collections)
+}
+function syncButton(button, row) {
+  button.classList.toggle("seen", Boolean(row.read))
+  const metaEl = button.querySelector(".meta")
+  if (metaEl) metaEl.textContent = meta(row)
+}
+function syncListEntry(id, patch, { focus = false } = {}) {
+  const entry = listRows.get(id)
+  if (!entry || !entry.button.isConnected) return
+  if ("read" in patch) entry.row.read = patch.read
+  if ("collections" in patch) entry.row.collections = patch.collections
+  const active = current?.item.entries.id === id
+  if (!active && !entry.button.disabled && shouldHideRow(entry.row)) {
+    entry.button.remove()
+    listRows.delete(id)
+    if (!list.children.length && !dialog.open) load().catch(showError)
+    return
+  }
+  syncButton(entry.button, entry.row)
+  if (focus) entry.button.focus({ preventScroll: true })
+}
+function applyMutationResult(target, token, patch) {
+  const id = target.item.entries.id
+  if (isActiveArticle(target, token)) {
+    controls()
+    return
+  }
+  if (current && current.item.entries.id === id) {
+    if ("read" in patch) current.item.read = patch.read
+    if ("collections" in patch) current.item.collections = patch.collections
+    if (dialog.open) controls()
+  }
+  syncListEntry(id, patch)
+}
 function render(row) {
   const button = element("button", "", "item")
-  button.classList.toggle("seen", row.read)
+  button.classList.toggle("seen", Boolean(row.read))
   button.append(
     element("span", meta(row), "meta"),
     element("strong", row.entries.title),
     element("span", row.entries.description, "preview"),
   )
+  listRows.set(row.entries.id, { button, row })
   button.onclick = async () => {
     const token = ++openToken
     let target
@@ -93,6 +144,7 @@ function render(row) {
     try {
       const item = await request(`/entries?id=${encodeURIComponent(row.entries.id)}`)
       if (token !== openToken || !button.isConnected) return
+      button.disabled = false
       target = { item, button }
       current = target
       $("#byline").textContent = meta(item)
@@ -119,7 +171,7 @@ function render(row) {
         showError(e)
       }
     } finally {
-      button.disabled = false
+      if (!target) button.disabled = false
     }
   }
   return button
@@ -128,6 +180,7 @@ async function load(append = false) {
   const version = ++generation
   if (!append) {
     cursor = undefined
+    listRows.clear()
     list.replaceChildren()
   }
   $("#more").hidden = true
@@ -164,12 +217,15 @@ function isActiveArticle(target, token) {
 }
 async function mark(target, read, token = openToken) {
   const id = target.item.entries.id
+  const mutation = nextMutation(id, "read")
   if (isActiveArticle(target, token)) $("#read").disabled = true
   try {
     await request("/reads", read ? "POST" : "DELETE", read ? { entryIds: [id] } : { id })
+    if (!mutation.isLatest()) return
     target.item.read = read
-    if (isActiveArticle(target, token)) controls()
+    applyMutationResult(target, token, { read })
   } finally {
+    mutation.finish()
     if (isActiveArticle(target, token)) $("#read").disabled = false
   }
 }
@@ -185,15 +241,21 @@ $("#save").onclick = async () => {
   const target = current
   if (!target) return
   const token = openToken
+  const item = target.item
+  const id = item.entries.id
+  const save = !item.collections
+  const mutation = nextMutation(id, "save")
   $("#save").disabled = true
   try {
-    const item = target.item
-    await request("/collections", item.collections ? "DELETE" : "POST", { id: item.entries.id })
-    item.collections = item.collections ? undefined : { createdAt: new Date().toISOString() }
-    if (isActiveArticle(target, token)) controls()
+    await request("/collections", save ? "POST" : "DELETE", { id })
+    if (!mutation.isLatest()) return
+    const collections = save ? { createdAt: new Date().toISOString() } : undefined
+    item.collections = collections
+    applyMutationResult(target, token, { collections })
   } catch (e) {
     if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
   } finally {
+    mutation.finish()
     if (isActiveArticle(target, token)) $("#save").disabled = false
   }
 }
@@ -431,15 +493,12 @@ function finishClose() {
   const closed = current
   current = undefined
   if (!closed) return
-  const { button, item } = closed
-  if ((filter === "unread" && item.read) || (filter === "saved" && !item.collections)) {
-    button.remove()
-  } else {
-    const next = render(item)
-    button.replaceWith(next)
-    next.focus({ preventScroll: true })
-  }
-  if (!list.children.length) load().catch(showError)
+  const { item } = closed
+  syncListEntry(
+    item.entries.id,
+    { read: item.read, collections: item.collections },
+    { focus: true },
+  )
 }
 $("#back").onclick = () => requestClose()
 dialog.oncancel = (e) => {

@@ -3,9 +3,11 @@
   --paper: #fff;
   --bg: #f7f7f8;
   --ink: #202126;
-  --sub: #70717a;
+  --sub: #666770;
+  --hint: #6e6f78;
   --line: #e5e5e8;
-  --orange: #d94b17;
+  --orange: #be3e0e;
+  --danger: #c62828;
   font:
     15px/1.55 system-ui,
     "Noto Sans CJK SC",
@@ -19,8 +21,10 @@
     --bg: #151517;
     --ink: #f1f1f4;
     --sub: #acadb7;
+    --hint: #8e8f9c;
     --line: #35353b;
     --orange: #ff8c52;
+    --danger: #ff8a80;
   }
 }
 * {
@@ -66,16 +70,23 @@ button:disabled {
   opacity: 0.55;
   cursor: wait;
 }
+input::placeholder {
+  color: var(--hint);
+  opacity: 1;
+}
 .primary,
 .primary:hover {
-  background: #df501c;
-  border-color: #df501c;
-  color: white;
+  background: #be3e0e;
+  border-color: #be3e0e;
+  color: #fff;
   font-weight: 600;
 }
-input:focus {
-  outline: 2px solid #ff895c;
-  outline-offset: 1px;
+input:focus,
+button:focus-visible,
+.button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
 }
 header {
   background: var(--paper);
@@ -218,7 +229,7 @@ dialog .bar {
   margin-bottom: 0;
 }
 #remove {
-  color: #e04937;
+  color: var(--danger);
   margin-right: auto;
 }
 label {

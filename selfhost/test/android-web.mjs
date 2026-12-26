@@ -18,6 +18,58 @@ import {
 import { createApp } from "../server.ts"
 import { Store } from "../store.ts"
 
+// Use the rendered styles so selector specificity and dark-mode overrides
+// are accounted for. Android draws the setup form with fixed ARGB colors.
+function assertReadable(foreground, background, label) {
+  const luminance = (channels) => {
+    const [r, g, b] = channels.map((v) => {
+      const x = v / 255
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const a = luminance(foreground)
+  const b = luminance(background)
+  const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  assert.ok(ratio >= 4.5, `${label}: ${ratio.toFixed(2)}`)
+}
+
+async function checkReaderColors(page, selectors) {
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme })
+    for (const [selector, pseudo] of selectors) {
+      const [fg, bg] = await page
+        .locator(selector)
+        .first()
+        .evaluate((el, pseudo) => {
+          const rgb = (color) => color.match(/\d+/g).slice(0, 3).map(Number)
+          return [
+            rgb(getComputedStyle(el, pseudo).color),
+            rgb(getComputedStyle(el).backgroundColor),
+          ]
+        }, pseudo ?? null)
+      assertReadable(fg, bg, [colorScheme, selector, pseudo].join(" "))
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" })
+}
+
+function checkAndroidColors() {
+  const java = readFileSync(
+    join(import.meta.dirname, "../../apps/selfhost-android/ReaderActivity.java"),
+    "utf8",
+  )
+  const rgb = (name) => {
+    const match = java.match(new RegExp(`COLOR_${name} = 0xFF([0-9A-Fa-f]{6});`))
+    assert.ok(match, `Missing setup color ${name}`)
+    return match[1].match(/../g).map((x) => Number.parseInt(x, 16))
+  }
+  for (const mode of ["LIGHT", "DARK"]) {
+    assertReadable([255, 255, 255], rgb(`${mode}_PRIMARY`), `${mode} button`)
+    assertReadable(rgb(`${mode}_HINT`), rgb(`${mode}_PAPER`), `${mode} hint`)
+  }
+}
+
 // Only the OS bindings are simulated. The Expo plugin handles Set-Cookie and storage.
 const bindings = new Map([
   [
@@ -201,6 +253,8 @@ try {
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   )
   await page.goto(`${origin}/login`)
+  checkAndroidColors()
+  await checkReaderColors(page, [[".primary"], ["#password", "::placeholder"]])
   await page.locator("#password").fill(password)
   await page.getByRole("button", { name: "进入阅读器" }).click()
   await expect(page.locator("#list .item:not(.seen)")).toContainText("Isolated article")
@@ -340,6 +394,8 @@ try {
   })
   store.db.prepare("UPDATE articles SET seen = 0").run()
   await page.goto(`${origin}/mobile`)
+  await checkReaderColors(page, [[".cta"]])
+  console.log("PASS light and dark reader contrast")
   const itemA = page.locator("#list .item", { hasText: "Isolated article" })
   const itemB = page.locator("#list .item", { hasText: "Second article" })
   await expect(page.locator("#list .item:not(.seen)")).toHaveCount(2)
@@ -537,6 +593,221 @@ try {
   await expect(page.locator("dialog")).toBeHidden()
   await expect(itemA).toBeEnabled()
   console.log("PASS stale async mark/save/open guards on mobile reader")
+
+  // 4) Settling read/save mutations after closing or switching articles syncs the right list row.
+  store.db.prepare("UPDATE articles SET seen = 0").run()
+  await page.goto(`${origin}/mobile`)
+  await expect(page.locator("#list .item:not(.seen)")).toHaveCount(2)
+
+  // 4a) Close unread A before POST /reads settles and switch to B: A becomes seen, B stays untouched.
+  const closeReadAStarted = defer()
+  const closeReadARelease = defer()
+  let closeReadCount = 0
+  const closeReadRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    closeReadCount++
+    if (closeReadCount === 1) {
+      closeReadAStarted.resolve()
+      await closeReadARelease.promise
+      return route.continue()
+    }
+    return route.continue()
+  }
+  await page.route(`${origin}/reads`, closeReadRoute)
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await closeReadAStarted.promise
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemA).not.toHaveClass(/seen/)
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await expect(page.locator("#read")).toHaveText("标为未读")
+  const readASettled = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/reads" &&
+      res.request().method() === "POST" &&
+      res.status() === 200,
+  )
+  closeReadARelease.resolve()
+  await readASettled
+  await flushBrowser()
+  await expect(itemA).toHaveClass(/seen/)
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await expect(page.locator("#read")).toHaveText("标为未读")
+  await expect(page.locator("dialog output")).toHaveText("")
+  await page.unroute(`${origin}/reads`, closeReadRoute)
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemB).toHaveClass(/seen/)
+
+  // 4b) Close before POST /collections settles updates badge; unsave in saved filter removes row.
+  await expect(itemB).not.toContainText("已收藏")
+  const closeSaveBStarted = defer()
+  const closeSaveBRelease = defer()
+  const closeSaveRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    closeSaveBStarted.resolve()
+    await closeSaveBRelease.promise
+    return route.continue()
+  }
+  await page.route(`${origin}/collections`, closeSaveRoute)
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await page.locator("#save").click()
+  await closeSaveBStarted.promise
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemB).not.toContainText("已收藏")
+  const saveBSettled = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/collections" &&
+      res.request().method() === "POST" &&
+      res.status() === 200,
+  )
+  closeSaveBRelease.resolve()
+  await saveBSettled
+  await flushBrowser()
+  await expect(itemB).toContainText("已收藏")
+  await page.unroute(`${origin}/collections`, closeSaveRoute)
+
+  await page.locator('[data-filter="saved"]').click()
+  await expect(page.locator("#list .item")).toHaveCount(2)
+  const closeUnsaveBStarted = defer()
+  const closeUnsaveBRelease = defer()
+  const closeUnsaveRoute = async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback()
+    closeUnsaveBStarted.resolve()
+    await closeUnsaveBRelease.promise
+    return route.continue()
+  }
+  await page.route(`${origin}/collections`, closeUnsaveRoute)
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await page.locator("#save").click()
+  await closeUnsaveBStarted.promise
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemB).toHaveCount(1)
+  const unsaveBSettled = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/collections" &&
+      res.request().method() === "DELETE" &&
+      res.status() === 200,
+  )
+  closeUnsaveBRelease.resolve()
+  await unsaveBSettled
+  await flushBrowser()
+  await expect(itemB).toHaveCount(0)
+  await expect(itemA).toHaveCount(1)
+  await page.unroute(`${origin}/collections`, closeUnsaveRoute)
+
+  // 4c) Close before POST /reads settles in unread filter removes rows and shows empty state.
+  store.db.prepare("UPDATE articles SET seen = 0").run()
+  await page.locator('[data-filter="unread"]').click()
+  await expect(page.locator("#list .item")).toHaveCount(2)
+  const unreadFilterAStarted = defer()
+  const unreadFilterARelease = defer()
+  const unreadFilterBStarted = defer()
+  const unreadFilterBRelease = defer()
+  let unreadFilterReadCount = 0
+  const unreadFilterReadRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    unreadFilterReadCount++
+    if (unreadFilterReadCount === 1) {
+      unreadFilterAStarted.resolve()
+      await unreadFilterARelease.promise
+      return route.continue()
+    }
+    if (unreadFilterReadCount === 2) {
+      unreadFilterBStarted.resolve()
+      await unreadFilterBRelease.promise
+      return route.continue()
+    }
+    return route.continue()
+  }
+  await page.route(`${origin}/reads`, unreadFilterReadRoute)
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await unreadFilterAStarted.promise
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemA).toHaveCount(1)
+  const unreadASettled = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/reads" &&
+      res.request().method() === "POST" &&
+      res.status() === 200,
+  )
+  unreadFilterARelease.resolve()
+  await unreadASettled
+  await flushBrowser()
+  await expect(itemA).toHaveCount(0)
+  await expect(itemB).toHaveCount(1)
+
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await unreadFilterBStarted.promise
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemB).toHaveCount(1)
+  const unreadBSettled = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/reads" &&
+      res.request().method() === "POST" &&
+      res.status() === 200,
+  )
+  unreadFilterBRelease.resolve()
+  await unreadBSettled
+  await flushBrowser()
+  await expect(page.locator("#list .item")).toHaveCount(0)
+  await expect(page.locator("#status")).toHaveText("暂无文章")
+  await page.unroute(`${origin}/reads`, unreadFilterReadRoute)
+
+  // 4d) Late read settlement from open #1 must not overwrite a newer unread toggle on the same article.
+  store.db.prepare("UPDATE articles SET seen = 0").run()
+  await page.locator('[data-filter="all"]').click()
+  await expect(page.locator("#list .item:not(.seen)")).toHaveCount(2)
+  const lateReadStarted = defer()
+  const lateReadRelease = defer()
+  const lateReadRoute = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    lateReadStarted.resolve()
+    await lateReadRelease.promise
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ data: {} }),
+    })
+  }
+  await page.route(`${origin}/reads`, lateReadRoute)
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await lateReadStarted.promise
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  // Simulate the first POST /reads having committed on the server before reopen.
+  store.db.prepare("UPDATE articles SET seen = 1").run()
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await expect(page.locator("#read")).toHaveText("标为未读")
+  await page.locator("#read").click()
+  await expect(page.locator("#read")).toHaveText("标为已读")
+  const lateReadSettled = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/reads" &&
+      res.request().method() === "POST" &&
+      res.status() === 200,
+  )
+  lateReadRelease.resolve()
+  await lateReadSettled
+  await flushBrowser()
+  await expect(page.locator("#read")).toHaveText("标为已读")
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemA).not.toHaveClass(/seen/)
+  await page.unroute(`${origin}/reads`, lateReadRoute)
+  console.log("PASS close/switch list sync and same-article mutation ordering on mobile reader")
 } finally {
   hooks.deregister()
   await browser?.close()

@@ -31,6 +31,7 @@ public final class ServerOriginTest {
         testHasPath();
         testLoginHtmlCompatibility();
         testHtmlContentType();
+        testTransientHttpError();
         testReadBoundedUtf8();
         testProbeLoginConnection();
         System.out.println("ServerOriginTest OK (" + passed + " checks)");
@@ -217,6 +218,22 @@ public final class ServerOriginTest {
         assertFalse(ServerOrigin.isHtmlContentType("text/html-custom"));
     }
 
+    private static void testTransientHttpError() {
+        assertTrue(ServerOrigin.isTransientHttpError(429));
+        assertTrue(ServerOrigin.isTransientHttpError(500));
+        assertTrue(ServerOrigin.isTransientHttpError(502));
+        assertTrue(ServerOrigin.isTransientHttpError(503));
+        assertTrue(ServerOrigin.isTransientHttpError(504));
+        assertFalse(ServerOrigin.isTransientHttpError(200));
+        assertFalse(ServerOrigin.isTransientHttpError(302));
+        assertFalse(ServerOrigin.isTransientHttpError(400));
+        assertFalse(ServerOrigin.isTransientHttpError(401));
+        assertFalse(ServerOrigin.isTransientHttpError(403));
+        assertFalse(ServerOrigin.isTransientHttpError(404));
+        assertFalse(ServerOrigin.isTransientHttpError(428));
+        assertFalse(ServerOrigin.isTransientHttpError(499));
+    }
+
     private static void testReadBoundedUtf8() throws Exception {
         long future = System.nanoTime() + 10_000_000_000L;
         byte[] small = "Folo Free".getBytes(StandardCharsets.UTF_8);
@@ -298,15 +315,17 @@ public final class ServerOriginTest {
             assertTrue(clientConn.stream.bytesRead == 0);
         }
 
-        // 5xx responses are transient server errors, not definitive incompatibility.
-        for (int serverCode : new int[]{500, 502, 503}) {
+        // 429 and 5xx responses are transient unavailability, not definitive incompatibility.
+        for (int transientCode : new int[]{429, 500, 502, 503}) {
             StubHttpURLConnection serverConn = new StubHttpURLConnection(
-                    serverCode, "text/html", new byte[0]);
+                    transientCode, "text/html", validHtml.getBytes(StandardCharsets.UTF_8));
             ServerOrigin.ProbeResult serverRes = ServerOrigin.inspectLoginConnection(
                     serverConn, 8000, 8000, 12000L, 65536);
             assertTrue(serverRes.status == ServerOrigin.ProbeStatus.SERVER_ERROR);
-            assertTrue(serverRes.httpCode == serverCode);
+            assertTrue(serverRes.httpCode == transientCode);
+            assertFalse(serverRes.isOk());
             assertFalse(serverRes.isDefinitivelyIncompatible());
+            assertTrue(serverConn.stream.bytesRead == 0);
         }
 
         // Oversized responses must stop at maxBytes.
