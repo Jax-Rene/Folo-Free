@@ -29,6 +29,7 @@ import { TabRoot } from "./lib/navigation/bottom-tab/TabRoot"
 import { TabScreen } from "./lib/navigation/bottom-tab/TabScreen"
 import { RootStackNavigation } from "./lib/navigation/StackNavigation"
 import { queryClient } from "./lib/query-client"
+import { isSelfhostQA } from "./lib/selfhost-config"
 import { OtaProvider } from "./modules/ota/provider"
 import { RootProviders } from "./providers"
 import { IndexTabScreen } from "./screens/(stack)/(tabs)"
@@ -90,14 +91,16 @@ function RootComponent() {
                     <SubscriptionsTabScreen />
                   </TabScreen>
 
-                  <TabScreen
-                    activeIcon={"search3CuteFi"}
-                    icon={"search3CuteRe"}
-                    title={t("tabs.discover")}
-                    identifier="DiscoverTabScreen"
-                  >
-                    <DiscoverTabScreen />
-                  </TabScreen>
+                  {!isSelfhostQA && (
+                    <TabScreen
+                      activeIcon={"search3CuteFi"}
+                      icon={"search3CuteRe"}
+                      title={t("tabs.discover")}
+                      identifier="DiscoverTabScreen"
+                    >
+                      <DiscoverTabScreen />
+                    </TabScreen>
+                  )}
                   <TabScreen
                     activeIcon={"settings1CuteFi"}
                     icon={"settings1CuteRe"}

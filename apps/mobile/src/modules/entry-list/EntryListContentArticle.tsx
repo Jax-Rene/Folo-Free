@@ -12,6 +12,7 @@ import { useActionLanguage, useGeneralSettingKey } from "@/src/atoms/settings/ge
 import { useBottomTabBarHeight } from "@/src/components/layouts/tabbar/hooks"
 import { Skeleton, SkeletonPulse } from "@/src/components/ui/skeleton/Skeleton"
 import { useReadableContainerStyle } from "@/src/lib/responsive"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { useHeaderHeight } from "@/src/modules/screen/hooks/useHeaderHeight"
 
 import { useEntries } from "../screen/atoms"
@@ -145,7 +146,9 @@ export const EntryListContentArticle = ({
   const actionLanguage = useActionLanguage()
   const userRole = useUserRole()
   const translationPrefetchEnabled =
-    translation && (userRole == null || (userRole !== UserRole.Free && userRole !== UserRole.Trial))
+    !isSelfhostQA &&
+    translation &&
+    (userRole == null || (userRole !== UserRole.Free && userRole !== UserRole.Trial))
 
   usePrefetchEntryTranslation({
     entryIds: active ? viewableItems.map((item) => item.key) : [],

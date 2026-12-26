@@ -17,6 +17,7 @@ import { Switch } from "@/src/components/ui/switch/Switch"
 import { setAnonymousDataEnabled } from "@/src/initialize/analytics"
 import { scheduleLocalDataReset } from "@/src/lib/local-data-reset"
 import { reloadApp } from "@/src/lib/reload-app"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { toast } from "@/src/lib/toast"
 
 import { exportLocalDatabase, importOpml } from "../utils"
@@ -29,32 +30,41 @@ export const DataScreen = () => {
       className="bg-system-grouped-background"
       Header={<NavigationBlurEffectHeaderView title={t("titles.data_control")} />}
     >
-      <GroupedInsetListSectionHeader label={t("general.privacy")} marginSize="small" />
+      {!isSelfhostQA && (
+        <>
+          <GroupedInsetListSectionHeader label={t("general.privacy")} marginSize="small" />
 
-      <GroupedInsetListCard>
-        <GroupedInsetListCell
-          label={t("general.send_anonymous_data.label")}
-          description={t("general.send_anonymous_data.description")}
-        >
-          <Switch
-            size="sm"
-            value={sendAnonymousData}
-            onValueChange={(val) => {
-              setDataSetting("sendAnonymousData", val)
-              void setAnonymousDataEnabled(val).catch(console.error)
-            }}
-          />
-        </GroupedInsetListCell>
-      </GroupedInsetListCard>
+          <GroupedInsetListCard>
+            <GroupedInsetListCell
+              label={t("general.send_anonymous_data.label")}
+              description={t("general.send_anonymous_data.description")}
+            >
+              <Switch
+                size="sm"
+                value={sendAnonymousData}
+                onValueChange={(val) => {
+                  setDataSetting("sendAnonymousData", val)
+                  void setAnonymousDataEnabled(val).catch(console.error)
+                }}
+              />
+            </GroupedInsetListCell>
+          </GroupedInsetListCard>
+        </>
+      )}
 
       {/* Data Sources */}
 
-      <GroupedInsetListSectionHeader label={t("data_control.data_sources")} />
+      <GroupedInsetListSectionHeader
+        label={t("data_control.data_sources")}
+        marginSize={isSelfhostQA ? "small" : undefined}
+      />
       <GroupedInsetListCard>
-        <GroupedInsetListActionCell
-          onPress={importOpml}
-          label={t("data_control.import_opml.label")}
-        />
+        {!isSelfhostQA && (
+          <GroupedInsetListActionCell
+            onPress={importOpml}
+            label={t("data_control.import_opml.label")}
+          />
+        )}
 
         <GroupedInsetListActionCell
           onPress={exportLocalDatabase}

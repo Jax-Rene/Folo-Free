@@ -24,6 +24,7 @@ import { toastFetchError } from "@/src/lib/error-parser"
 import { useNavigation } from "@/src/lib/navigation/hooks"
 import type { Navigation } from "@/src/lib/navigation/Navigation"
 import { isIOS } from "@/src/lib/platform"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { toast } from "@/src/lib/toast"
 import { FollowScreen } from "@/src/screens/(modal)/FollowScreen"
 import { FeedScreen } from "@/src/screens/(stack)/feeds/[feedId]/FeedScreen"
@@ -136,79 +137,83 @@ const generateSubscriptionContextMenu = (
       />
     </ContextMenu.Item> */}
 
-      <ContextMenu.Sub key="AddToCategory">
-        <ContextMenu.SubTrigger key="SubTrigger/AddToCategory">
-          <ContextMenu.ItemTitle>{t("operation.add_feeds_to_category")}</ContextMenu.ItemTitle>
-        </ContextMenu.SubTrigger>
+      {!isSelfhostQA && (
+        <ContextMenu.Sub key="AddToCategory">
+          <ContextMenu.SubTrigger key="SubTrigger/AddToCategory">
+            <ContextMenu.ItemTitle>{t("operation.add_feeds_to_category")}</ContextMenu.ItemTitle>
+          </ContextMenu.SubTrigger>
 
-        <ContextMenu.SubContent>
-          <>
-            {allCategories.map((category) => {
-              const onSelect = () => {
-                const subscription = getSubscriptionById(id)
-                if (!subscription) return
-
-                // add to category
-                subscriptionSyncService.edit({
-                  ...subscription,
-                  category,
-                })
-              }
-              return (
-                <ContextMenu.Item key={`SubContent/${category}`} onSelect={onSelect}>
-                  <ContextMenu.ItemTitle>{category}</ContextMenu.ItemTitle>
-                </ContextMenu.Item>
-              )
-            })}
-          </>
-          <ContextMenu.Item
-            key={`SubContent/CreateNewCategory`}
-            onSelect={() => {
-              // create new category
-              if (!getSubscriptionById(id)) return
-              const prompt = isIOS ? Alert.prompt : modalPrompt
-
-              prompt(
-                t("operation.create_new_category"),
-                t("operation.enter_name_for_new_category"),
-                (text) => {
-                  // Read once the name is in: another device may have edited the feed meanwhile,
-                  // and an older copy would write those fields back.
+          <ContextMenu.SubContent>
+            <>
+              {allCategories.map((category) => {
+                const onSelect = () => {
                   const subscription = getSubscriptionById(id)
                   if (!subscription) return
+
+                  // add to category
                   subscriptionSyncService.edit({
                     ...subscription,
-                    category: text,
+                    category,
                   })
-                },
-              )
-            }}
-          >
-            <ContextMenu.ItemTitle>{t("operation.create_new_category")}</ContextMenu.ItemTitle>
-            <ContextMenu.ItemIcon ios={{ name: "plus" }} />
-          </ContextMenu.Item>
-        </ContextMenu.SubContent>
-      </ContextMenu.Sub>
+                }
+                return (
+                  <ContextMenu.Item key={`SubContent/${category}`} onSelect={onSelect}>
+                    <ContextMenu.ItemTitle>{category}</ContextMenu.ItemTitle>
+                  </ContextMenu.Item>
+                )
+              })}
+            </>
+            <ContextMenu.Item
+              key={`SubContent/CreateNewCategory`}
+              onSelect={() => {
+                // create new category
+                if (!getSubscriptionById(id)) return
+                const prompt = isIOS ? Alert.prompt : modalPrompt
 
-      <ContextMenu.Item
-        key="Edit"
-        onSelect={() => {
-          const subscription = getSubscriptionById(id)
-          if (!subscription || !subscription.feedId) return
+                prompt(
+                  t("operation.create_new_category"),
+                  t("operation.enter_name_for_new_category"),
+                  (text) => {
+                    // Read once the name is in: another device may have edited the feed meanwhile,
+                    // and an older copy would write those fields back.
+                    const subscription = getSubscriptionById(id)
+                    if (!subscription) return
+                    subscriptionSyncService.edit({
+                      ...subscription,
+                      category: text,
+                    })
+                  },
+                )
+              }}
+            >
+              <ContextMenu.ItemTitle>{t("operation.create_new_category")}</ContextMenu.ItemTitle>
+              <ContextMenu.ItemIcon ios={{ name: "plus" }} />
+            </ContextMenu.Item>
+          </ContextMenu.SubContent>
+        </ContextMenu.Sub>
+      )}
 
-          navigation.presentControllerView(FollowScreen, {
-            type: "feed",
-            id: subscription.feedId,
-          })
-        }}
-      >
-        <ContextMenu.ItemTitle>{t("operation.edit")}</ContextMenu.ItemTitle>
-        <ContextMenu.ItemIcon
-          ios={{
-            name: "square.and.pencil",
+      {!isSelfhostQA && (
+        <ContextMenu.Item
+          key="Edit"
+          onSelect={() => {
+            const subscription = getSubscriptionById(id)
+            if (!subscription || !subscription.feedId) return
+
+            navigation.presentControllerView(FollowScreen, {
+              type: "feed",
+              id: subscription.feedId,
+            })
           }}
-        />
-      </ContextMenu.Item>
+        >
+          <ContextMenu.ItemTitle>{t("operation.edit")}</ContextMenu.ItemTitle>
+          <ContextMenu.ItemIcon
+            ios={{
+              name: "square.and.pencil",
+            }}
+          />
+        </ContextMenu.Item>
+      )}
 
       <ContextMenu.Item
         key="CopyLink"
@@ -240,38 +245,40 @@ const generateSubscriptionContextMenu = (
         />
       </ContextMenu.Item>
 
-      <ContextMenu.Item
-        key="Unsubscribe"
-        destructive
-        onSelect={() => {
-          // unsubscribe
-          Alert.alert(t("feed.unfollow.confirm_title"), t("feed.unfollow.confirm_description"), [
-            {
-              text: t("words.cancel", { ns: "common" }),
-              style: "cancel",
-            },
-            {
-              text: t("operation.unfollow"),
-              style: "destructive",
-              onPress: async () => {
-                try {
-                  await subscriptionSyncService.unsubscribe(id)
-                } catch (error) {
-                  // The store puts the feed back, which alone would not say why
-                  toastFetchError(error instanceof Error ? error : new Error(String(error)))
-                }
+      {!isSelfhostQA && (
+        <ContextMenu.Item
+          key="Unsubscribe"
+          destructive
+          onSelect={() => {
+            // unsubscribe
+            Alert.alert(t("feed.unfollow.confirm_title"), t("feed.unfollow.confirm_description"), [
+              {
+                text: t("words.cancel", { ns: "common" }),
+                style: "cancel",
               },
-            },
-          ])
-        }}
-      >
-        <ContextMenu.ItemTitle>{t("operation.unfollow")}</ContextMenu.ItemTitle>
-        <ContextMenu.ItemIcon
-          ios={{
-            name: "xmark",
+              {
+                text: t("operation.unfollow"),
+                style: "destructive",
+                onPress: async () => {
+                  try {
+                    await subscriptionSyncService.unsubscribe(id)
+                  } catch (error) {
+                    // The store puts the feed back, which alone would not say why
+                    toastFetchError(error instanceof Error ? error : new Error(String(error)))
+                  }
+                },
+              },
+            ])
           }}
-        />
-      </ContextMenu.Item>
+        >
+          <ContextMenu.ItemTitle>{t("operation.unfollow")}</ContextMenu.ItemTitle>
+          <ContextMenu.ItemIcon
+            ios={{
+              name: "xmark",
+            }}
+          />
+        </ContextMenu.Item>
+      )}
     </ContextMenu.Content>
   )
 }
@@ -320,95 +327,101 @@ export const SubscriptionFeedCategoryContextMenu = ({
           />
         </ContextMenu.Item>
 
-        <ContextMenu.Sub key="ChangeToOtherView">
-          <ContextMenu.SubTrigger key="SubTrigger/ChangeToOtherView">
-            <ContextMenu.ItemTitle>{t("operation.change_to_other_view")}</ContextMenu.ItemTitle>
-          </ContextMenu.SubTrigger>
+        {!isSelfhostQA && (
+          <>
+            <ContextMenu.Sub key="ChangeToOtherView">
+              <ContextMenu.SubTrigger key="SubTrigger/ChangeToOtherView">
+                <ContextMenu.ItemTitle>{t("operation.change_to_other_view")}</ContextMenu.ItemTitle>
+              </ContextMenu.SubTrigger>
 
-          <ContextMenu.SubContent>
-            {views.map((view) => {
-              const isSelected = view.view === currentView
-              return (
-                <ContextMenu.CheckboxItem
-                  key={`SubContent/${view.name}`}
-                  value={isSelected}
-                  onSelect={() => {
-                    subscriptionSyncService.changeCategoryView({
-                      category,
-                      currentView,
-                      newView: view.view,
-                    })
-                  }}
-                >
-                  <ContextMenu.ItemTitle>{t(view.name, { ns: "common" })}</ContextMenu.ItemTitle>
-                </ContextMenu.CheckboxItem>
-              )
-            })}
-          </ContextMenu.SubContent>
-        </ContextMenu.Sub>
+              <ContextMenu.SubContent>
+                {views.map((view) => {
+                  const isSelected = view.view === currentView
+                  return (
+                    <ContextMenu.CheckboxItem
+                      key={`SubContent/${view.name}`}
+                      value={isSelected}
+                      onSelect={() => {
+                        subscriptionSyncService.changeCategoryView({
+                          category,
+                          currentView,
+                          newView: view.view,
+                        })
+                      }}
+                    >
+                      <ContextMenu.ItemTitle>
+                        {t(view.name, { ns: "common" })}
+                      </ContextMenu.ItemTitle>
+                    </ContextMenu.CheckboxItem>
+                  )
+                })}
+              </ContextMenu.SubContent>
+            </ContextMenu.Sub>
 
-        <ContextMenu.Item
-          key="EditCategory"
-          onSelect={() => {
-            const prompt = isIOS ? Alert.prompt : modalPrompt
+            <ContextMenu.Item
+              key="EditCategory"
+              onSelect={() => {
+                const prompt = isIOS ? Alert.prompt : modalPrompt
 
-            const handleRenameCategory = async (newCategory: string) => {
-              if (!newCategory) return
-              await subscriptionSyncService.renameCategory({
-                lastCategory: category,
-                newCategory,
-                view: currentView,
-              })
-              toast.success(t("operation.rename_category_success"))
-            }
-            prompt(
-              t("operation.rename_category"),
-              t("operation.enter_new_name_for_category", {
-                category,
-              }),
-              handleRenameCategory,
-              undefined,
-              category,
-            )
-          }}
-        >
-          <ContextMenu.ItemTitle>{t("operation.rename_category")}</ContextMenu.ItemTitle>
-          <ContextMenu.ItemIcon
-            ios={{
-              name: "square.and.pencil",
-            }}
-          />
-        </ContextMenu.Item>
-        <ContextMenu.Item
-          key="DeleteCategory"
-          destructive
-          onSelect={() => {
-            Alert.alert(
-              t("operation.delete_category_which", { category }),
-              t("operation.delete_category_confirm"),
-              [
-                {
-                  text: t("words.cancel", { ns: "common" }),
-                  style: "cancel",
-                },
-                {
-                  text: t("words.delete", { ns: "common" }),
-                  style: "destructive",
-                  onPress: () => {
-                    subscriptionSyncService.deleteCategory({ category, view: currentView })
-                  },
-                },
-              ],
-            )
-          }}
-        >
-          <ContextMenu.ItemTitle>{t("operation.delete_category")}</ContextMenu.ItemTitle>
-          <ContextMenu.ItemIcon
-            ios={{
-              name: "trash",
-            }}
-          />
-        </ContextMenu.Item>
+                const handleRenameCategory = async (newCategory: string) => {
+                  if (!newCategory) return
+                  await subscriptionSyncService.renameCategory({
+                    lastCategory: category,
+                    newCategory,
+                    view: currentView,
+                  })
+                  toast.success(t("operation.rename_category_success"))
+                }
+                prompt(
+                  t("operation.rename_category"),
+                  t("operation.enter_new_name_for_category", {
+                    category,
+                  }),
+                  handleRenameCategory,
+                  undefined,
+                  category,
+                )
+              }}
+            >
+              <ContextMenu.ItemTitle>{t("operation.rename_category")}</ContextMenu.ItemTitle>
+              <ContextMenu.ItemIcon
+                ios={{
+                  name: "square.and.pencil",
+                }}
+              />
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              key="DeleteCategory"
+              destructive
+              onSelect={() => {
+                Alert.alert(
+                  t("operation.delete_category_which", { category }),
+                  t("operation.delete_category_confirm"),
+                  [
+                    {
+                      text: t("words.cancel", { ns: "common" }),
+                      style: "cancel",
+                    },
+                    {
+                      text: t("words.delete", { ns: "common" }),
+                      style: "destructive",
+                      onPress: () => {
+                        subscriptionSyncService.deleteCategory({ category, view: currentView })
+                      },
+                    },
+                  ],
+                )
+              }}
+            >
+              <ContextMenu.ItemTitle>{t("operation.delete_category")}</ContextMenu.ItemTitle>
+              <ContextMenu.ItemIcon
+                ios={{
+                  name: "trash",
+                }}
+              />
+            </ContextMenu.Item>
+          </>
+        )}
       </ContextMenu.Content>
     </ContextMenu.Root>
   )

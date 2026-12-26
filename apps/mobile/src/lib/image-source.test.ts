@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 
 import {
+  buildSelfhostImageHeaders,
   isSameOriginAsApi,
   isSelfhostLocalIconPath,
   resolveImageUri,
@@ -52,6 +53,26 @@ describe("image-source helpers", () => {
     expect(isSelfhostLocalIconPath("/local/icon/abc")).toBe(false)
     expect(isSelfhostLocalIconPath("https://reader.example.com/local/icon/1")).toBe(false)
     expect(isSelfhostLocalIconPath(null)).toBe(false)
+  })
+
+  test("builds native selfhost image headers without Origin or Referer", () => {
+    expect(
+      buildSelfhostImageHeaders({
+        sourceHeaders: {
+          Referer: "https://reader.example.com/",
+          Origin: "https://reader.example.com",
+          Accept: "image/*",
+        },
+        cookie: "folo-selfhost.session_token=abc",
+        nativeHeader: "android-reader-v1",
+        expoOrigin: "folo-selfhost-qa://",
+      }),
+    ).toEqual({
+      Accept: "image/*",
+      "x-folo-native": "android-reader-v1",
+      "expo-origin": "folo-selfhost-qa://",
+      cookie: "folo-selfhost.session_token=abc",
+    })
   })
 
   test("derives direct https favicon URLs for http/https site URLs only", () => {

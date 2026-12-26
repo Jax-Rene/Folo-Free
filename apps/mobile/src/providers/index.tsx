@@ -77,7 +77,7 @@ export const RootProviders = ({ children }: { children: ReactNode }) => {
         {isSelfhostQA && <ReaderUpdateListener />}
         <ImageProxyAccessSync />
         <ApiConnectionNotice />
-        <TtsStreamProvider />
+        {!isSelfhostQA && <TtsStreamProvider />}
       </ComposeContextProvider>
     </View>
   )

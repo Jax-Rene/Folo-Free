@@ -48,6 +48,7 @@ import { useCanBack, useCanDismiss } from "@/src/lib/navigation/hooks"
 import { Navigation } from "@/src/lib/navigation/Navigation"
 import type { NavigationControllerView } from "@/src/lib/navigation/types"
 import { isAndroid } from "@/src/lib/platform"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { createLinkShareContent } from "@/src/lib/share"
 import { UrlBuilder } from "@/src/lib/url-builder"
 import { selectFeed } from "@/src/modules/screen/atoms"
@@ -93,7 +94,7 @@ function ProfileScreenImpl(props: { userId: string }) {
     scrollY.value = event.contentOffset.y
     headerOpacity.value = scrollY.value / 100
   })
-  usePrefetchUser(props.userId)
+  usePrefetchUser(isSelfhostQA ? undefined : props.userId)
   const user = useUserById(props.userId)
   const gradientLight = isUserHeaderGradientLight(useImageColors(user?.image))
   const bannerIconColor = gradientLight ? "#000" : "#fff"
@@ -139,12 +140,14 @@ function ProfileScreenImpl(props: { userId: string }) {
             name: user?.name || user?.handle,
           })}
           headerRight={
-            <UINavigationHeaderActionButton
-              onPress={openShareUrl}
-              accessibilityLabel={t("operation.share")}
-            >
-              <ShareForwardCuteReIcon color={textLabelColor} />
-            </UINavigationHeaderActionButton>
+            isSelfhostQA ? undefined : (
+              <UINavigationHeaderActionButton
+                onPress={openShareUrl}
+                accessibilityLabel={t("operation.share")}
+              >
+                <ShareForwardCuteReIcon color={textLabelColor} />
+              </UINavigationHeaderActionButton>
+            )
           }
         />
       </Animated.View>
@@ -196,12 +199,14 @@ function ProfileScreenImpl(props: { userId: string }) {
             color={bannerIconColor}
           />
         </View>
-        <UINavigationHeaderActionButton
-          onPress={openShareUrl}
-          accessibilityLabel={t("operation.share")}
-        >
-          <ShareForwardCuteReIcon color={bannerIconColor} />
-        </UINavigationHeaderActionButton>
+        {!isSelfhostQA && (
+          <UINavigationHeaderActionButton
+            onPress={openShareUrl}
+            accessibilityLabel={t("operation.share")}
+          >
+            <ShareForwardCuteReIcon color={bannerIconColor} />
+          </UINavigationHeaderActionButton>
+        )}
       </Animated.View>
     </View>
   )
@@ -426,7 +431,7 @@ const MaybeSwipeable = ({ id, children }: { id: string; children: React.ReactNod
   const isMyProfile = use(IsMyProfileContext)
   const { t } = useTranslation()
   const { removeItemById } = use(ActionContext)
-  if (!isMyProfile) {
+  if (!isMyProfile || isSelfhostQA) {
     return children
   }
   return (

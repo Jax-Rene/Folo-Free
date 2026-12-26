@@ -198,16 +198,17 @@ const HeaderRightActionsImpl = ({
         active: isStarred,
         iconColor: isStarred ? "#facc15" : undefined,
       },
-    !showReadabilitySetting && {
-      key: "ShowReadability",
-      title: t("entry_content.header.show_readability"),
-      icon: <DocmentCuteReIcon />,
-      iconIOS: { name: "doc.text" },
-      onPress: toggleReadability,
-      active: showReadability,
-      isCheckbox: true,
-      // inMenu: true,
-    },
+    !isSelfhostQA &&
+      !showReadabilitySetting && {
+        key: "ShowReadability",
+        title: t("entry_content.header.show_readability"),
+        icon: <DocmentCuteReIcon />,
+        iconIOS: { name: "doc.text" },
+        onPress: toggleReadability,
+        active: showReadability,
+        isCheckbox: true,
+        // inMenu: true,
+      },
     isLoggedIn &&
       (isSelfhostQA || !showAITranslationSetting) && {
         key: "ShowTranslation",
@@ -219,7 +220,7 @@ const HeaderRightActionsImpl = ({
         isCheckbox: true,
         inMenu: true,
       },
-    {
+    !isSelfhostQA && {
       key: "PlayTts",
       title: t("entry_content.header.play_tts"),
       icon: <VoiceCuteReIcon />,

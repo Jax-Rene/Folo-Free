@@ -26,6 +26,7 @@ import {
 import { Switch } from "@/src/components/ui/switch/Switch"
 import { changeAppLanguage } from "@/src/lib/i18n"
 import type { NavigationControllerView } from "@/src/lib/navigation/types"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { fetchTtsVoices } from "@/src/modules/player/tts-service"
 
 import { PaidSettingCell } from "../components/PaidSettingCell"
@@ -224,45 +225,50 @@ export const GeneralScreen: NavigationControllerView = () => {
             }}
           />
         </GroupedInsetListCell>
-        {hasFreeTranslationTrial ? (
-          <GroupedInsetListCell
-            label={t("general.action.translation.label")}
-            description={t("general.action.translation.free_trial", {
-              articles: freeTranslationAllowance,
-            })}
-          >
-            <Switch
-              size="sm"
-              value={freeTranslationTrial}
-              onValueChange={(value) => {
-                setGeneralSetting("freeTranslationTrial", value)
-              }}
-            />
-          </GroupedInsetListCell>
-        ) : (
-          <PaidSettingCell
-            label={t("general.action.translation.label")}
-            description={t("general.action.translation.description")}
-            locked={isTranslationLocked}
-          >
-            <Switch
-              size="sm"
-              value={translation}
-              disabled={isTranslationLocked}
-              onValueChange={(value) => {
-                setGeneralSetting("translation", value)
-              }}
-            />
-          </PaidSettingCell>
-        )}
-        <TranslationModeSetting />
+        {!isSelfhostQA &&
+          (hasFreeTranslationTrial ? (
+            <GroupedInsetListCell
+              label={t("general.action.translation.label")}
+              description={t("general.action.translation.free_trial", {
+                articles: freeTranslationAllowance,
+              })}
+            >
+              <Switch
+                size="sm"
+                value={freeTranslationTrial}
+                onValueChange={(value) => {
+                  setGeneralSetting("freeTranslationTrial", value)
+                }}
+              />
+            </GroupedInsetListCell>
+          ) : (
+            <PaidSettingCell
+              label={t("general.action.translation.label")}
+              description={t("general.action.translation.description")}
+              locked={isTranslationLocked}
+            >
+              <Switch
+                size="sm"
+                value={translation}
+                disabled={isTranslationLocked}
+                onValueChange={(value) => {
+                  setGeneralSetting("translation", value)
+                }}
+              />
+            </PaidSettingCell>
+          ))}
+        {!isSelfhostQA && <TranslationModeSetting />}
         <LanguageSetting settingKey="actionLanguage" />
       </GroupedInsetListCard>
 
-      <GroupedInsetListSectionHeader label={t("general.tts")} />
-      <GroupedInsetListCard>
-        <VoiceSetting />
-      </GroupedInsetListCard>
+      {!isSelfhostQA && (
+        <>
+          <GroupedInsetListSectionHeader label={t("general.tts")} />
+          <GroupedInsetListCard>
+            <VoiceSetting />
+          </GroupedInsetListCard>
+        </>
+      )}
 
       {/* Subscriptions */}
 
@@ -294,20 +300,22 @@ export const GeneralScreen: NavigationControllerView = () => {
           />
         </GroupedInsetListCell>
 
-        <PaidSettingCell
-          label={t("general.hide_private_subscriptions_in_timeline.label")}
-          description={t("general.hide_private_subscriptions_in_timeline.description")}
-          locked={isHidePrivateSubscriptionsLocked}
-        >
-          <Switch
-            size="sm"
-            value={hidePrivateSubscriptionsInTimeline}
-            disabled={isHidePrivateSubscriptionsLocked}
-            onValueChange={(value) => {
-              setGeneralSetting("hidePrivateSubscriptionsInTimeline", value)
-            }}
-          />
-        </PaidSettingCell>
+        {!isSelfhostQA && (
+          <PaidSettingCell
+            label={t("general.hide_private_subscriptions_in_timeline.label")}
+            description={t("general.hide_private_subscriptions_in_timeline.description")}
+            locked={isHidePrivateSubscriptionsLocked}
+          >
+            <Switch
+              size="sm"
+              value={hidePrivateSubscriptionsInTimeline}
+              disabled={isHidePrivateSubscriptionsLocked}
+              onValueChange={(value) => {
+                setGeneralSetting("hidePrivateSubscriptionsInTimeline", value)
+              }}
+            />
+          </PaidSettingCell>
+        )}
       </GroupedInsetListCard>
 
       {/* Timeline */}

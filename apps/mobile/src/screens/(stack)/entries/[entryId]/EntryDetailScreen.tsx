@@ -233,7 +233,7 @@ const EntryReader = ({
     () => ({
       showAISummaryAtom: atom(entry?.summary || false),
       showAITranslationAtom: atom(!isSelfhostQA && !!entry?.translation),
-      showReadabilityAtom: atom(entry?.readability || false),
+      showReadabilityAtom: atom(!isSelfhostQA && (entry?.readability || false)),
       showSourceContentAtom: atom(entry?.sourceContent || false),
       titleHeightAtom: atom(0),
     }),
@@ -378,7 +378,7 @@ const EntryContentWebViewWithContext = ({
   useEffect(() => {
     // Only once the server said there is no content; a request that failed, as offline, says
     // nothing about it
-    if (!isPending && !isError && !entry?.content) {
+    if (!isSelfhostQA && !isPending && !isError && !entry?.content) {
       setShowReadability(true)
     }
   }, [isPending, isError, entry?.content, setShowReadability])
@@ -388,7 +388,7 @@ const EntryContentWebViewWithContext = ({
       await entrySyncServices.fetchEntryReadabilityContent(entryId)
       return null
     },
-    enabled: showReadabilityOnce,
+    enabled: !isSelfhostQA && showReadabilityOnce,
     retry: false,
   })
 

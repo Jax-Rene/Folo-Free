@@ -118,6 +118,104 @@ export const readerBridge = `
 
 export const atStart = readerBridge + imageProxyFallback
 
+/**
+ * Loads authenticated self-hosted `/media/` images through React Native's native session client
+ * because the Android article WebView runs from `file:///android_asset` without shared cookies or
+ * custom request headers.
+ */
+export const createSelfhostMediaBridge = (origin: string) => `
+;(() => {
+  const mediaPrefix = ${JSON.stringify(`${origin}/media/`)}
+  const cache = new Map()
+  const pending = new Set()
+
+  const requestHeight = () => {
+    const root = document.querySelector("#root")
+    const nextHeight = root?.scrollHeight || document.documentElement.scrollHeight
+    if (nextHeight > 0 && window.bridge?.setContentHeight) {
+      window.bridge.setContentHeight(nextHeight)
+    }
+  }
+
+  const processImage = (img) => {
+    if (!img || img.tagName !== "IMG") return
+    const src = (img.getAttribute("src") || "").trim()
+    if (!src.startsWith(mediaPrefix)) return
+
+    img.removeAttribute("crossorigin")
+    img.dataset.selfhostMediaSrc = src
+
+    const cached = cache.get(src)
+    if (cached) {
+      img.setAttribute("src", cached)
+      return
+    }
+
+    img.removeAttribute("src")
+    if (pending.has(src)) return
+    pending.add(src)
+    try {
+      window.webkit?.messageHandlers?.message?.postMessage?.(
+        JSON.stringify({ type: "loadSelfhostMedia", payload: { url: src } }),
+      )
+    } catch {
+      pending.delete(src)
+    }
+  }
+
+  const scan = (root) => {
+    if (!root) return
+    if (root.tagName === "IMG") {
+      processImage(root)
+      return
+    }
+    if (typeof root.querySelectorAll === "function") {
+      root.querySelectorAll("img").forEach(processImage)
+    }
+  }
+
+  window.__FO_RESOLVE_SELFHOST_MEDIA__ = (url, dataUri) => {
+    pending.delete(url)
+    if (typeof dataUri !== "string" || !dataUri.startsWith("data:image/")) return
+    cache.set(url, dataUri)
+    document.querySelectorAll("img[data-selfhost-media-src]").forEach((img) => {
+      if (img.dataset.selfhostMediaSrc === url) {
+        img.addEventListener("load", requestHeight, { once: true })
+        img.setAttribute("src", dataUri)
+      }
+    })
+  }
+
+  const startObserver = () => {
+    scan(document)
+    const target = document.documentElement || document.body
+    if (!target || typeof MutationObserver === "undefined") return
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type === "attributes") {
+          processImage(mutation.target)
+        } else {
+          mutation.addedNodes.forEach(scan)
+        }
+      }
+    })
+    observer.observe(target, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src"],
+    })
+  }
+
+  window.addEventListener("error", (event) => processImage(event.target), true)
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startObserver, { once: true })
+  } else {
+    startObserver()
+  }
+})()
+`
+
 export const atEnd = `
 ;(() => {
   const root = document.querySelector("#root")

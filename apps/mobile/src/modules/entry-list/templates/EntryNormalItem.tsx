@@ -26,6 +26,7 @@ import { Text } from "@/src/components/ui/typography/Text"
 import { PlayerAction } from "@/src/components/ui/video/PlayerAction"
 import { isIOS } from "@/src/lib/platform"
 import { player, useAudioPlayState } from "@/src/lib/player"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { toast } from "@/src/lib/toast"
 import { EntryListSourceContext } from "@/src/modules/entry-content/entry-navigation/entry-list-source"
 import { useIsReadingEntry } from "@/src/modules/entry-split/context"
@@ -73,7 +74,7 @@ export const EntryNormalItem = memo(
     const translation = useEntryTranslation({
       entryId,
       language: actionLanguage,
-      enabled: enableTranslation,
+      enabled: !isSelfhostQA && enableTranslation,
     })
     const from = getInboxFrom(entry)
     const feed = useFeedById(entry?.feedId as string)
