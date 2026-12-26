@@ -79,6 +79,9 @@ public final class ReaderActivity extends Activity {
     private static final String STATE_SETUP_INPUT = "setupInput";
     private static final String STATE_SETUP_ERROR = "setupError";
     private static final String STATE_STARTUP_VERIFIED = "startupVerified";
+    private static final String[] SETUP_HINTS = {
+            "https://reader.example.com", "https://example.org", "https://…"
+    };
 
     // Light palette matching selfhost/public/app.css login artwork.
     private static final int COLOR_LIGHT_SETUP_BG = 0xFFFAF6F2;
@@ -500,7 +503,7 @@ public final class ReaderActivity extends Activity {
         setupField.setSingleLine(true);
         setupField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         setupField.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        setupField.setHint("https://reader.example.com");
+        setupField.setHint(SETUP_HINTS[0]);
         setupField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         setupField.setTextColor(inkColor());
         setupField.setHintTextColor(nightMode ? COLOR_DARK_HINT : COLOR_LIGHT_HINT);
@@ -580,8 +583,27 @@ public final class ReaderActivity extends Activity {
             }
             return false;
         });
+        setupField.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL) updateSetupFieldHint();
+        });
 
         return scroll;
+    }
+
+    private void updateSetupFieldHint() {
+        if (setupField == null) return;
+        int available = setupField.getWidth() - setupField.getCompoundPaddingLeft()
+                - setupField.getCompoundPaddingRight();
+        if (available <= 0) return;
+        // Pick the longest example URL that fits without clipping at large font scales.
+        String hint = SETUP_HINTS[SETUP_HINTS.length - 1];
+        for (String candidate : SETUP_HINTS) {
+            if (setupField.getPaint().measureText(candidate) <= available) {
+                hint = candidate;
+                break;
+            }
+        }
+        if (!TextUtils.equals(setupField.getHint(), hint)) setupField.setHint(hint);
     }
 
     private LinearLayout buildLoginSwitchBar() {
