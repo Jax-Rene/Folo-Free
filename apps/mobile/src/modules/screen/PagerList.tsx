@@ -16,9 +16,14 @@ import * as Haptics from "@/src/lib/haptics"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
 
 import { selectTimeline, useSelectedFeed, useTimelineSelectorDragProgress } from "./atoms"
+import {
+  resolveActiveViewIndex,
+  resolvePagerActiveViews,
+  resolveSelectTimelinePage,
+} from "./pager-list-utils"
 import { PagerListVisibleContext, PagerListWillVisibleContext } from "./PagerListContext"
 
-const SELFHOST_VIEWS: FeedViewType[] = [FeedViewType.Articles]
+const SELFHOST_VIEWS: readonly FeedViewType[] = [FeedViewType.Articles]
 
 const AnimatedPagerView = Animated.createAnimatedComponent(PagerView)
 
@@ -37,10 +42,10 @@ export function PagerList({
   const viewId = selectedFeed?.type === "view" ? selectedFeed.viewId : undefined
 
   const subscriptionViews = useViewWithSubscription()
-  const activeViews = isSelfhostQA ? SELFHOST_VIEWS : subscriptionViews
+  const activeViews = resolvePagerActiveViews(subscriptionViews, SELFHOST_VIEWS, isSelfhostQA)
 
   const activeViewIndex = useMemo(
-    () => activeViews.indexOf(viewId as FeedViewType),
+    () => resolveActiveViewIndex(activeViews, viewId, isSelfhostQA),
     [activeViews, viewId],
   )
   const dragProgress = useTimelineSelectorDragProgress()
@@ -51,7 +56,10 @@ export function PagerList({
   useEffect(() => {
     return EventBus.subscribe("SELECT_TIMELINE", (data) => {
       if (data.target !== rid) {
-        pagerRef.current?.setPage(activeViews.indexOf(data.view.viewId))
+        const nextPage = resolveSelectTimelinePage(activeViews, data.view.viewId, isSelfhostQA)
+        if (nextPage !== null) {
+          pagerRef.current?.setPage(nextPage)
+        }
       }
     })
   }, [activeViews, pagerRef, rid])
@@ -140,18 +148,21 @@ function usePagerHandlers(
   },
   dependencies: unknown[],
 ) {
-  const { doDependenciesDiffer } = useHandler(handlers as any, dependencies)
+  const { doDependenciesDiffer } = useHandler(
+    handlers as unknown as Parameters<typeof useHandler>[0],
+    dependencies,
+  )
   const subscribeForEvents = ["onPageScroll", "onPageScrollStateChanged", "onPageSelected"]
   return useEvent(
     (event) => {
       "worklet"
       const { onPageScroll, onPageScrollStateChanged, onPageSelected } = handlers
       if (event.eventName.endsWith("onPageScroll")) {
-        onPageScroll(event as any as PagerViewOnPageScrollEventData)
+        onPageScroll(event as unknown as PagerViewOnPageScrollEventData)
       } else if (event.eventName.endsWith("onPageScrollStateChanged")) {
-        onPageScrollStateChanged?.(event as any as PageScrollStateChangedNativeEventData)
+        onPageScrollStateChanged?.(event as unknown as PageScrollStateChangedNativeEventData)
       } else if (event.eventName.endsWith("onPageSelected")) {
-        onPageSelected?.(event as any as PagerViewOnPageSelectedEventData)
+        onPageSelected?.(event as unknown as PagerViewOnPageSelectedEventData)
       }
     },
     subscribeForEvents,

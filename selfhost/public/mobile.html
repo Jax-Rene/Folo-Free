@@ -46,17 +46,47 @@
         <p id="byline"></p>
         <h1></h1>
         <div id="translated-title" dir="auto"></div>
-        <div class="actions">
-          <div>
-            <button data-ai="summary" disabled>摘要</button>
-            <select id="summary" aria-label="摘要语言" disabled></select>
+        <div class="actions" role="group" aria-label="AI 阅读工具">
+          <button type="button" data-ai="summary" disabled>摘要</button>
+          <button type="button" data-ai="translation" disabled>对照翻译</button>
+          <button
+            type="button"
+            id="ai-settings-toggle"
+            class="settings-toggle"
+            aria-label="阅读设置"
+            aria-expanded="false"
+            aria-controls="ai-settings"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M2 4.5h2M8 4.5h6M2 11.5h6M12 11.5h2" />
+              <circle cx="6" cy="4.5" r="1.75" />
+              <circle cx="10" cy="11.5" r="1.75" />
+            </svg>
+            <span>设置</span>
+          </button>
+        </div>
+        <div id="ai-settings" class="ai-settings" hidden>
+          <div class="ai-field">
+            <label for="summary">摘要语言</label>
+            <select id="summary" disabled></select>
           </div>
-          <div>
-            <button data-ai="translation" disabled>对照翻译</button>
-            <select id="translation" aria-label="翻译语言" disabled></select>
+          <div class="ai-field">
+            <label for="translation">翻译语言</label>
+            <select id="translation" disabled></select>
           </div>
-          <div>
-            <select id="provider" aria-label="AI 提供商" disabled></select>
+          <div class="ai-field">
+            <label for="provider">AI 提供商</label>
+            <select id="provider" disabled></select>
           </div>
         </div>
         <output role="status"></output>

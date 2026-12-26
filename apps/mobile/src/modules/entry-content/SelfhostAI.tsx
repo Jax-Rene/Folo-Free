@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAtom, useAtomValue } from "jotai"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Pressable, View } from "react-native"
+import type { LayoutChangeEvent } from "react-native"
+import { Pressable, useWindowDimensions, View } from "react-native"
 
 import { useActionLanguage, useGeneralSettingKey } from "@/src/atoms/settings/general"
+import { useUISettingKey } from "@/src/atoms/settings/ui"
 import { Select } from "@/src/components/ui/form/Select"
 import { Text } from "@/src/components/ui/typography/Text"
 import { followClient } from "@/src/lib/api-client"
@@ -47,6 +49,8 @@ type TranslationState = {
 
 const settingsKey = ["selfhost-ai-languages"] as const
 const settingsPath = "/local/ai-languages"
+// Darken brand orange on light surfaces for WCAG AA readability while preserving #FF5C00 in dark mode.
+const accentTextClass = "text-[#A83B00] dark:text-accent"
 
 const isAbortError = (error: unknown) =>
   (error instanceof Error && (error.name === "AbortError" || error.name === "CanceledError")) ||
@@ -321,55 +325,101 @@ export const SelfhostAI = ({
     void requestChunk(start)
   }
 
+  const { width: windowWidth, fontScale } = useWindowDimensions()
+  const useSystemFontScaling = useUISettingKey("useSystemFontScaling")
+  const [toolbarWidth, setToolbarWidth] = useState<number | null>(null)
+  const handleToolbarLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.floor(event.nativeEvent.layout.width)
+    if (nextWidth > 0) {
+      setToolbarWidth((prev) => (prev === nextWidth ? prev : nextWidth))
+    }
+  }, [])
+
+  const actionItems = (["summary", "translation"] as const).map((action) => {
+    const isSummary = action === "summary"
+    const active = isSummary ? showSummary : showTranslation
+    const language = config?.preferences[action] ?? ""
+    const languageLabel = config?.languages[language || fallback] ?? "…"
+    const actionLabel = isSummary
+      ? t("ai.summary")
+      : showTranslation && translating
+        ? translated
+          ? `${t("ai.original")} ${translated.translatedCount}/${translated.total}`
+          : t("ai.translating")
+        : active
+          ? t("ai.original")
+          : t("ai.translate")
+    return { action, isSummary, active, language, languageLabel, actionLabel }
+  })
+
+  // Measure the actual reader column (including split screen). Let Yoga wrap
+  // by the intrinsic text width instead of guessing the size of translated glyphs.
+  const availableWidth = toolbarWidth ?? windowWidth - 32
+  const textScale = useSystemFontScaling ? Math.max(fontScale, 1) : 1
+  const stackGroups = availableWidth < 360 * textScale
+  const stackInside = availableWidth < 218 * textScale
+
   return (
     <View className="gap-2">
-      <View className="flex-row flex-wrap gap-2">
-        {(["summary", "translation"] as const).map((action) => {
-          const isSummary = action === "summary"
-          const active = isSummary ? showSummary : showTranslation
-          const language = config?.preferences[action] ?? ""
+      <View
+        onLayout={handleToolbarLayout}
+        className={stackGroups ? "flex-col gap-2" : "flex-row flex-wrap gap-2"}
+      >
+        {actionItems.map((item) => {
+          const { action, isSummary, active, language, languageLabel, actionLabel } = item
           return (
             <View
               key={action}
-              className="grow basis-[150px] flex-row items-center overflow-hidden rounded-xl bg-quaternary-system-fill"
+              className={cn(
+                "overflow-hidden rounded-xl bg-quaternary-system-fill",
+                stackGroups ? "w-full" : "max-w-full grow",
+                stackInside ? "flex-col" : "flex-row items-center",
+              )}
             >
               <Pressable
                 testID={`reader-${action}`}
                 accessibilityRole="button"
+                accessibilityLabel={actionLabel}
                 accessibilityState={{ selected: active, disabled: busy }}
                 disabled={busy}
                 className={cn(
-                  "min-h-11 min-w-[56px] flex-1 items-center justify-center px-2.5",
+                  "min-h-11 items-center justify-center px-3 py-2",
+                  stackInside ? "w-full" : "min-w-[56px] shrink grow self-stretch",
                   active && "bg-accent/10",
+                  busy && "opacity-50",
                 )}
                 onPress={() =>
                   isSummary ? setSummaryOverride(!active) : setShowTranslation(!active)
                 }
               >
                 <Text
-                  className={cn("text-sm font-semibold text-label", active && "text-accent")}
-                  numberOfLines={1}
+                  className={cn(
+                    "text-center text-sm font-semibold",
+                    busy ? "text-gray" : active ? accentTextClass : "text-label",
+                  )}
+                  ellipsizeMode="tail"
+                  numberOfLines={2}
                 >
-                  {isSummary
-                    ? t("ai.summary")
-                    : !isSummary && showTranslation && translating
-                      ? translated
-                        ? `${t("ai.original")} ${translated.translatedCount}/${translated.total}`
-                        : t("ai.translating")
-                      : active
-                        ? t("ai.original")
-                        : t("ai.translate")}
+                  {actionLabel}
                 </Text>
               </Pressable>
-              <View className="h-5 w-px shrink-0 bg-opaque-separator/40" />
+              <View
+                className={cn(
+                  "shrink-0 bg-opaque-separator/40",
+                  stackInside ? "h-px w-full" : "h-5 w-px",
+                )}
+              />
               <Select
                 key={save.isError ? "retry" : "select"}
                 triggerTestID={`reader-${action}-language`}
                 autoWidth
-                wrapperClassName="h-11 max-w-[120px] px-2"
-                textClassName="text-sm"
+                wrapperClassName={
+                  stackInside ? "min-h-11 w-full justify-between px-3 py-2" : "min-h-11 px-2.5 py-2"
+                }
+                wrapperStyle={stackInside ? undefined : { maxWidth: availableWidth * 0.62 }}
+                textClassName={cn("text-sm", !busy && accentTextClass)}
                 value={language}
-                displayValue={config?.languages[language || fallback] ?? "…"}
+                displayValue={languageLabel}
                 options={options}
                 disabled={busy}
                 onValueChange={(value) => {
@@ -380,13 +430,14 @@ export const SelfhostAI = ({
           )
         })}
         {providerOptions.length > 0 && (
-          <View className="flex-row items-center rounded-xl bg-quaternary-system-fill">
+          <View className="max-w-full flex-row items-center self-start overflow-hidden rounded-xl bg-quaternary-system-fill">
             <Select
               key={save.isError ? "provider-retry" : "provider-select"}
               triggerTestID="reader-ai-provider"
               autoWidth
-              wrapperClassName="h-11 max-w-52 px-3"
-              textClassName="text-sm"
+              wrapperClassName="min-h-11 px-3 py-2"
+              wrapperStyle={{ maxWidth: availableWidth }}
+              textClassName={cn("text-sm", !busy && accentTextClass)}
               value={provider}
               displayValue={activeProviderLabel}
               options={providerOptions}
@@ -402,12 +453,12 @@ export const SelfhostAI = ({
         <Pressable
           onPress={() => (save.isError ? save.mutate(save.variables) : settings.refetch())}
         >
-          <Text className="text-sm text-accent">{t("ai.language_error")}</Text>
+          <Text className={cn("text-sm", accentTextClass)}>{t("ai.language_error")}</Text>
         </Pressable>
       )}
       {showTranslation && translationError && (
         <Pressable onPress={retryTranslation}>
-          <Text className="text-sm text-accent">{translationError}</Text>
+          <Text className={cn("text-sm", accentTextClass)}>{translationError}</Text>
         </Pressable>
       )}
       {showSummary && ready && (

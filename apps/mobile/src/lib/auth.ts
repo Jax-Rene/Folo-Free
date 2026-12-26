@@ -31,11 +31,18 @@ import { unregisterPushToken } from "./push-token"
 import { queryClient } from "./query-client"
 import { reloadApp } from "./reload-app"
 import { safeSecureStore, SecureStoreLockedError } from "./secure-store"
+import {
+  cleanupSelfhostTempMediaFiles,
+  ensureSelfhostTempMediaStartupCleanup,
+} from "./selfhost-media-cache-cleanup"
 import { selfhostQAFetch, selfhostQAOrigin, selfhostQAScheme } from "./selfhost-qa"
 import type { SocialSignInResult } from "./social-auth"
 import { buildAuthorizationProxyURL, parseSocialAuthCallbackURL } from "./social-auth"
 
 const storagePrefix = selfhostQAOrigin ? "follow_selfhost_qa_auth" : "follow_auth"
+if (selfhostQAOrigin) {
+  void ensureSelfhostTempMediaStartupCleanup()
+}
 export const cookieKey = `${storagePrefix}_cookie`
 export const sessionTokenKey = "__Secure-better-auth.session_token"
 const sessionDataKey = `${storagePrefix}_session_data`
@@ -47,6 +54,28 @@ let cachedCookieHeader: { value: string; at: number } | null = null
 const COOKIE_HEADER_CACHE_TTL_MS = 30_000
 const clearCachedCookieHeader = () => {
   cachedCookieHeader = null
+}
+const authClearListeners = new Set<() => void>()
+
+/**
+ * Registers a callback invoked when auth state is cleared or the active session changes.
+ * Returns an unsubscribe function.
+ */
+export const onAuthClear = (listener: () => void): (() => void) => {
+  authClearListeners.add(listener)
+  return () => {
+    authClearListeners.delete(listener)
+  }
+}
+
+const notifyAuthClearListeners = () => {
+  for (const listener of authClearListeners) {
+    try {
+      listener()
+    } catch (error) {
+      console.warn("[auth] Auth clear listener failed:", error)
+    }
+  }
 }
 /**
  * Set while signing out, which ends in a reload with an empty database. The session's queries
@@ -149,6 +178,7 @@ const authCookieStorage = createSessionAwareAuthCookieStorage({
   onSessionChange() {
     clearCachedCookieHeader()
     bumpAuthStateRevision()
+    notifyAuthClearListeners()
     // Whose session it is stays unknown until the session endpoint answers, so queued changes
     // are not sent with it before.
     invalidateSessionUser()
@@ -353,6 +383,11 @@ const clearAuthStorage = async () => {
   }
 
   await Promise.all(keys.map((key) => safeSecureStore.removeItemAsync(key)))
+  clearCachedCookieHeader()
+  notifyAuthClearListeners()
+  if (selfhostQAOrigin) {
+    await cleanupSelfhostTempMediaFiles()
+  }
 }
 
 /** Reload with an empty local database; the app then starts over for the current session. */
@@ -394,12 +429,20 @@ let resettingForAnotherAccount = false
 onLocalDataOfAnotherAccount(() => {
   if (resettingForAnotherAccount) return
   resettingForAnotherAccount = true
+  clearCachedCookieHeader()
+  notifyAuthClearListeners()
   Navigation.rootNavigation.popToRoot()
+  if (selfhostQAOrigin) {
+    void cleanupSelfhostTempMediaFiles().finally(() => {
+      void resetLocalData("Signed in to another account")
+    })
+    return
+  }
   void resetLocalData("Signed in to another account")
 })
 
 /**
- * @param TOTPCode - required by the server only when two-factor authentication is enabled
+ * A TOTP code is required only when two-factor authentication is enabled.
  */
 export const deleteUser = async ({ TOTPCode }: { TOTPCode?: string } = {}) => {
   const res = await authClient.deleteUserCustom(TOTPCode ? { TOTPCode } : {})

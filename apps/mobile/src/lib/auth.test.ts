@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { createSelfhostMediaDataUriLoader } from "./selfhost-media"
+
 const mocks = vi.hoisted(() => {
   ;(globalThis as { __DEV__?: boolean }).__DEV__ = false
   const secureStore = new Map<string, string>([
@@ -24,6 +26,10 @@ const mocks = vi.hoisted(() => {
     resetQueries: vi.fn(async () => {}),
     reloadApp: vi.fn(async (_reason: string) => {}),
     invalidateSessionUser: vi.fn(),
+    anotherAccountHandler: null as (() => void) | null,
+    selfhostQAOrigin: null as string | null,
+    ensureSelfhostTempMediaStartupCleanup: vi.fn(async () => {}),
+    cleanupSelfhostTempMediaFiles: vi.fn(async () => {}),
   }
 })
 
@@ -41,7 +47,9 @@ vi.mock("better-auth/react", () => ({
 vi.mock("@follow/shared/auth", () => ({ baseAuthPlugins: [] }))
 vi.mock("@follow/store/sync/account", () => ({
   invalidateSessionUser: mocks.invalidateSessionUser,
-  onLocalDataOfAnotherAccount: vi.fn(),
+  onLocalDataOfAnotherAccount: (handler: () => void) => {
+    mocks.anotherAccountHandler = handler
+  },
 }))
 vi.mock("@follow/store/user/constants", () => ({ isNewUserQueryKey: ["is-new-user"] }))
 vi.mock("@follow/store/user/hooks", () => ({ whoamiQueryKey: ["whoami"] }))
@@ -63,7 +71,15 @@ vi.mock("./native/user-agent", () => ({ getUserAgent: async () => "Folo" }))
 vi.mock("./navigation/Navigation", () => ({
   Navigation: { rootNavigation: { popToRoot: vi.fn() } },
 }))
-vi.mock("./selfhost-qa", () => ({ selfhostQAOrigin: null }))
+vi.mock("./selfhost-media-cache-cleanup", () => ({
+  ensureSelfhostTempMediaStartupCleanup: mocks.ensureSelfhostTempMediaStartupCleanup,
+  cleanupSelfhostTempMediaFiles: mocks.cleanupSelfhostTempMediaFiles,
+}))
+vi.mock("./selfhost-qa", () => ({
+  get selfhostQAOrigin() {
+    return mocks.selfhostQAOrigin
+  },
+}))
 
 vi.mock("./proxy-env", () => ({
   getEnvProfile: () => "local",
@@ -91,7 +107,7 @@ vi.mock("./social-auth", () => ({
   parseSocialAuthCallbackURL: vi.fn(),
 }))
 
-const { cookieKey, signOut } = await import("./auth")
+const { cookieKey, onAuthClear, signOut } = await import("./auth")
 
 const storeSessionCookie = (token: string) =>
   mocks.expoStorage!.setItem(
@@ -112,6 +128,8 @@ describe("signOut", () => {
     mocks.resetQueries.mockClear()
     mocks.reloadApp.mockReset().mockResolvedValue(undefined)
     mocks.invalidateSessionUser.mockClear()
+    mocks.selfhostQAOrigin = null
+    mocks.cleanupSelfhostTempMediaFiles.mockReset().mockResolvedValue(undefined)
   })
 
   it("reloads without loading the signed-out session's queries again", async () => {
@@ -143,6 +161,99 @@ describe("signOut", () => {
     mocks.resetQueries.mockClear()
     await storeSessionCookie("next-session-token")
     expect(mocks.resetQueries).toHaveBeenCalledWith({ queryKey: ["entries"] })
+  })
+
+  it("explicitly clears registered selfhost media loader caches on signOut", async () => {
+    const origin = "https://reader.example.org"
+    const loader = createSelfhostMediaDataUriLoader({
+      origin: () => origin,
+      isSelfhost: () => true,
+      fetchFn: vi.fn(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            redirected: false,
+            url: `${origin}/media/private`,
+            headers: new Headers({ "content-type": "image/png" }),
+            arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+          }) as unknown as Response,
+      ) as unknown as typeof globalThis.fetch,
+      getCookie: () => "folo-selfhost.session_token=user-a",
+      nativeHeader: "android-reader-v1",
+      expoOrigin: "folo-selfhost-qa://",
+    })
+    const unsubscribe = onAuthClear(loader.clear)
+    try {
+      expect(await loader.load(`${origin}/media/private`)).toMatch(/^data:image\/png;base64,/)
+      expect(loader.getStats().entries).toBe(1)
+
+      await signOut()
+
+      expect(loader.getStats()).toEqual({ entries: 0, bytes: 0 })
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("still notifies auth clear listeners when remote signOut fails before dropping cookies", async () => {
+    mocks.authSignOut.mockRejectedValueOnce(new Error("network offline"))
+    const clearListener = vi.fn()
+    const unsubscribe = onAuthClear(clearListener)
+    try {
+      await signOut()
+      expect(clearListener).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("notifies auth clear listeners on session change and stops after unsubscribe", async () => {
+    const clearListener = vi.fn()
+    const unsubscribe = onAuthClear(clearListener)
+    try {
+      await storeSessionCookie("another-session-token")
+      expect(clearListener).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe()
+    }
+
+    await storeSessionCookie("third-session-token")
+    expect(clearListener).toHaveBeenCalledTimes(1)
+  })
+
+  it("clears registered caches while preserving another-account local data reset", () => {
+    const clearListener = vi.fn()
+    const unsubscribe = onAuthClear(clearListener)
+    try {
+      expect(mocks.anotherAccountHandler).not.toBeNull()
+      mocks.anotherAccountHandler!()
+      expect(clearListener).toHaveBeenCalledTimes(1)
+      expect(mocks.reloadApp).toHaveBeenCalledWith("Signed in to another account")
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("runs selfhost temp media cleanup before reload only in selfhost QA mode", async () => {
+    await signOut()
+    expect(mocks.cleanupSelfhostTempMediaFiles).not.toHaveBeenCalled()
+
+    const order: string[] = []
+    mocks.selfhostQAOrigin = "https://reader.example.org"
+    mocks.cleanupSelfhostTempMediaFiles.mockImplementationOnce(async () => {
+      order.push("cleanup")
+    })
+    mocks.reloadApp.mockImplementationOnce(async () => {
+      order.push("reload")
+    })
+    try {
+      await signOut()
+      expect(mocks.cleanupSelfhostTempMediaFiles).toHaveBeenCalledTimes(1)
+      expect(order).toEqual(["cleanup", "reload"])
+    } finally {
+      mocks.selfhostQAOrigin = null
+    }
   })
 })
 

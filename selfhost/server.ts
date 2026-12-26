@@ -56,11 +56,42 @@ async function payload(req: IncomingMessage) {
 }
 const str = (v: unknown, n = 256) => (typeof v === "string" ? v.trim().slice(0, n) : "")
 const ids = (a: unknown): string[] => (Array.isArray(a) ? a.map(String) : [])
+const entryIdFrom = (
+  body: Record<string, unknown>,
+  query: Record<string, string>,
+  allowBody: boolean,
+) => {
+  // Require a canonical positive integer string so missing or malformed IDs never silently match 0 rows.
+  const raw =
+    allowBody && Object.hasOwn(body, "entryId")
+      ? body.entryId
+      : allowBody && Object.hasOwn(body, "id")
+        ? body.id
+        : Object.hasOwn(query, "entryId")
+          ? query.entryId
+          : query.id
+  if (typeof raw !== "string" || !/^[1-9]\d{0,18}$/.test(raw))
+    throw new Problem(400, "Invalid entry ID")
+  return raw
+}
 const outline = (r: Record<string, unknown>): Outline => ({
   url: str(r.url, 4097),
   title: str(r.title),
   category: str(r.category),
 })
+const blockedSettingsKeys = new Set(["__proto__", "constructor", "prototype"])
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+const mergeSettings = (payload: unknown, patch: Record<string, unknown>) => {
+  const previous: unknown = typeof payload === "string" ? JSON.parse(payload) : {}
+  const stored = isPlainObject(previous) ? previous : {}
+  return Object.fromEntries(
+    Object.entries({ ...stored, ...patch }).filter(([key]) => !blockedSettingsKeys.has(key)),
+  )
+}
 const languages = {
   "zh-CN": "简体中文",
   "zh-TW": "繁體中文",
@@ -124,8 +155,6 @@ export function createApp(store: Store, config: Config) {
     "GET /settings",
     "PATCH /settings/general",
     "PATCH /settings/appearance",
-    "PATCH /settings/integration",
-    "PATCH /settings/ai",
     "GET /actions",
     "GET /sync/state",
     "GET /subscriptions",
@@ -262,12 +291,14 @@ export function createApp(store: Store, config: Config) {
       const a = attempts.get(ip) ?? { start: nowMs, count: 0 }
       if (a.count >= 8) throw new Problem(429, "Too many attempts")
       attempts.set(ip, { ...a, count: a.count + 1 })
-      const input = JSON.parse((await payload(req)).toString())
+      const parsed: unknown = JSON.parse((await payload(req)).toString())
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw new Problem(400, "Expected JSON object")
+      const input = parsed as Record<string, unknown>
+      // Reject non-string passwords explicitly so arrays, numbers, or objects cannot coerce into a match.
       if (
-        !timingSafeEqual(
-          Buffer.from(hash(String(input.password))),
-          Buffer.from(hash(config.password)),
-        ) ||
+        typeof input.password !== "string" ||
+        !timingSafeEqual(Buffer.from(hash(input.password)), Buffer.from(hash(config.password))) ||
         (input.email !== undefined && input.email !== email)
       )
         throw new Problem(401, "Invalid credentials")
@@ -428,11 +459,20 @@ export function createApp(store: Store, config: Config) {
     if (path.startsWith("/entries/read-histories/"))
       return data({ users: {}, total: 0, entryReadHistories: null })
     if (method === "PATCH" && /^\/settings\/(?:general|appearance|integration|ai)$/.test(path)) {
-      db.prepare("INSERT OR REPLACE INTO settings VALUES(?,?,?)").run(
-        path.slice(10),
-        JSON.stringify(b),
-        now(),
-      )
+      // Shallow-merge partial patches so clients writing a subset of keys preserve unknown fields.
+      if (!raw.length || !isPlainObject(b)) throw new Problem(400, "Expected JSON object")
+      if (Object.keys(b).some((key) => blockedSettingsKeys.has(key)))
+        throw new Problem(400, "Invalid settings key")
+      const tab = path.slice(10)
+      store.transaction(() => {
+        const row = db.prepare("SELECT payload FROM settings WHERE tab=?").get(tab)
+        const merged = mergeSettings(row?.payload, b)
+        db.prepare("INSERT OR REPLACE INTO settings VALUES(?,?,?)").run(
+          tab,
+          JSON.stringify(merged),
+          now(),
+        )
+      })
       return ok()
     }
     switch (route) {
@@ -568,15 +608,19 @@ export function createApp(store: Store, config: Config) {
         return ok()
       case "POST /reads/all":
         return data(store.markAll(b as Query))
-      case "GET /collections":
-        return data(!!store.entry(id).saved)
+      case "GET /collections": {
+        const entryId = entryIdFrom(b, params, false)
+        return data(!!store.entry(entryId).saved)
+      }
       case "POST /collections":
-      case "DELETE /collections":
-        db.prepare("UPDATE articles SET saved=? WHERE id=?").run(
-          method === "POST" ? now() : null,
-          id,
-        )
+      case "DELETE /collections": {
+        const entryId = entryIdFrom(b, params, true)
+        const result = db
+          .prepare("UPDATE articles SET saved=? WHERE id=?")
+          .run(method === "POST" ? now() : null, entryId)
+        if (Number(result.changes) === 0) throw new Problem(404, "Unknown article")
         return ok()
+      }
       case "GET /local/ai-languages":
       case "PATCH /local/ai-languages": {
         const stored = readAISettings()

@@ -1,17 +1,31 @@
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#fff, #1e1e21);
-  --bg: light-dark(#f7f7f8, #151517);
-  --ink: light-dark(#202126, #f1f1f4);
-  --sub: light-dark(#70717a, #acadb7);
-  --line: light-dark(#e5e5e8, #35353b);
-  --orange: light-dark(#d94b17, #ff8c52);
+  --paper: #fff;
+  --bg: #f7f7f8;
+  --ink: #202126;
+  --sub: #666770;
+  --hint: #6e6f78;
+  --line: #e5e5e8;
+  --orange: #be3e0e;
+  --danger: #c62828;
   font:
     15px/1.55 system-ui,
     "Noto Sans CJK SC",
     sans-serif;
   background: var(--bg);
   color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1e1e21;
+    --bg: #151517;
+    --ink: #f1f1f4;
+    --sub: #acadb7;
+    --hint: #8e8f9c;
+    --line: #35353b;
+    --orange: #ff8c52;
+    --danger: #ff8a80;
+  }
 }
 * {
   box-sizing: border-box;
@@ -21,6 +35,10 @@ h1,
 h2,
 p {
   margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
 }
 button,
 input,
@@ -52,16 +70,23 @@ button:disabled {
   opacity: 0.55;
   cursor: wait;
 }
+input::placeholder {
+  color: var(--hint);
+  opacity: 1;
+}
 .primary,
 .primary:hover {
-  background: #df501c;
-  border-color: #df501c;
-  color: white;
+  background: #be3e0e;
+  border-color: #be3e0e;
+  color: #fff;
   font-weight: 600;
 }
-input:focus {
-  outline: 2px solid #ff895c;
-  outline-offset: 1px;
+input:focus,
+button:focus-visible,
+.button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
 }
 header {
   background: var(--paper);
@@ -84,7 +109,9 @@ footer,
   gap: 10px;
 }
 nav {
-  height: 72px;
+  min-height: 72px;
+  padding: 12px 0;
+  flex-wrap: wrap;
 }
 .brand {
   font-size: 21px;
@@ -189,7 +216,10 @@ output:not(:empty) {
 }
 dialog {
   width: min(92%, 440px);
-  color: inherit;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow: auto;
+  color: var(--ink);
   padding: 28px;
 }
 dialog::backdrop {
@@ -199,7 +229,7 @@ dialog .bar {
   margin-bottom: 0;
 }
 #remove {
-  color: #e04937;
+  color: var(--danger);
   margin-right: auto;
 }
 label {
@@ -217,10 +247,12 @@ label input,
   margin-top: 8px;
 }
 .login {
+  min-height: 100vh;
   min-height: 100dvh;
+  padding: 16px 0;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at top, #ff874321, transparent 58%);
+  background: radial-gradient(ellipse at top, #ff874321, transparent 58%), var(--bg);
 }
 .login main {
   max-width: 410px;
@@ -261,6 +293,7 @@ label input,
     width: 100%;
   }
   nav {
+    min-height: 60px;
     gap: 6px;
   }
   .brand {
@@ -269,8 +302,56 @@ label input,
   .back {
     margin-right: 2px;
   }
+  .login form {
+    padding: 24px 20px;
+  }
   button,
   .button {
     padding: 7px 9px;
+  }
+}
+/* Compact login layout for short viewports (IME open or landscape) */
+@media (max-height: 540px) {
+  .login {
+    padding: 10px 0;
+  }
+  .login form {
+    padding: 16px 20px;
+  }
+  .login .brand {
+    font-size: 16px;
+    line-height: 1.2;
+    gap: 8px;
+  }
+  .login .brand img {
+    width: 24px;
+    height: auto;
+  }
+  .login h1 {
+    margin: 10px 0 0;
+    font-size: 20px;
+    line-height: 1.25;
+  }
+  .login p {
+    display: none;
+  }
+  .login label {
+    margin: 12px 0 6px;
+    line-height: 1.3;
+  }
+  .login input,
+  .login button {
+    padding: 10px 12px;
+  }
+  .login input {
+    margin-top: 6px;
+  }
+  .login button {
+    margin-top: 12px;
+  }
+  .login output:not(:empty) {
+    margin: 10px 0 0;
+    font-size: 13px;
+    line-height: 1.35;
   }
 }

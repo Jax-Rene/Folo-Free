@@ -2,7 +2,7 @@ import { useAtom, useAtomValueRawSync } from "jotai"
 import type { FC } from "react"
 import { memo, use, useCallback, useEffect, useMemo } from "react"
 import type { StyleProp, TextStyle } from "react-native"
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native"
+import { Platform, Pressable, StyleSheet, Text, useColorScheme, View } from "react-native"
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -17,6 +17,7 @@ import { gentleSpringPreset, quickSpringPreset, softSpringPreset } from "@/src/c
 import { BottomTabContext } from "@/src/lib/navigation/bottom-tab/BottomTabContext"
 import type { ResolvedTabScreenProps, TabbarIconProps } from "@/src/lib/navigation/bottom-tab/types"
 import { isAndroid } from "@/src/lib/platform"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { FloatingPlayerBar } from "@/src/modules/player/FloatingPlayerBar"
 import { PlayerTabBar } from "@/src/modules/player/PlayerTabBar"
 import { accentColor } from "@/src/theme/colors"
@@ -105,6 +106,18 @@ export const Tabbar: FC<{
     </Animated.View>
   )
 }
+// Higher-contrast tab tints for self-hosted builds across light and dark color schemes
+const SELFHOST_TAB_TINT_COLORS = {
+  light: {
+    active: "#A83B00",
+    inactive: "#64646B",
+  },
+  dark: {
+    active: "#FF5C00",
+    inactive: "#ABABAF",
+  },
+} as const
+
 const MemoedTabItem: FC<{
   focused: boolean
   identifier: string
@@ -114,7 +127,11 @@ const MemoedTabItem: FC<{
   onPress: (index: number) => void
 }> = memo(
   ({ focused, identifier, index, label, renderIcon: renderIconFn, onPress: onPressProp }) => {
-    const inactiveTintColor = "#999"
+    const colorScheme = useColorScheme()
+    const selfhostTintColors =
+      colorScheme === "dark" ? SELFHOST_TAB_TINT_COLORS.dark : SELFHOST_TAB_TINT_COLORS.light
+    const activeTintColor = isSelfhostQA ? selfhostTintColors.active : accentColor
+    const inactiveTintColor = isSelfhostQA ? selfhostTintColors.inactive : "#999"
     const onPress = () => {
       onPressProp?.(index)
     }
@@ -127,12 +144,13 @@ const MemoedTabItem: FC<{
           <TabIcon
             focused={focused}
             iconSize={iconSize}
+            activeTintColor={activeTintColor}
             inactiveTintColor={inactiveTintColor}
             renderIcon={renderIconFn || noop}
           />
         )
       },
-      [renderIconFn],
+      [activeTintColor, inactiveTintColor, renderIconFn],
     )
     const renderLabel = useCallback(
       ({ focused }: { focused: boolean }) => {
@@ -141,12 +159,13 @@ const MemoedTabItem: FC<{
             focused={focused}
             accessibilityLabel={accessibilityLabel}
             label={label}
+            activeTintColor={activeTintColor}
             inactiveTintColor={inactiveTintColor}
             style={styles.labelBeneath}
           />
         )
       },
-      [label, accessibilityLabel, inactiveTintColor],
+      [label, accessibilityLabel, activeTintColor, inactiveTintColor],
     )
     return (
       <TabItem
@@ -164,10 +183,11 @@ const TextLabel = (props: {
   focused: boolean
   accessibilityLabel: string | undefined
   label: string
+  activeTintColor: string
   inactiveTintColor: string
   style: StyleProp<TextStyle>
 }) => {
-  const { focused, accessibilityLabel, label, inactiveTintColor, style } = props
+  const { focused, accessibilityLabel, label, activeTintColor, inactiveTintColor, style } = props
   return (
     <Text
       numberOfLines={1}
@@ -175,7 +195,7 @@ const TextLabel = (props: {
       style={StyleSheet.flatten([
         style,
         {
-          color: focused ? accentColor : inactiveTintColor,
+          color: focused ? activeTintColor : inactiveTintColor,
         },
       ])}
       allowFontScaling
@@ -187,11 +207,13 @@ const TextLabel = (props: {
 const TabIcon = ({
   focused,
   iconSize,
+  activeTintColor,
   inactiveTintColor,
   renderIcon,
 }: {
   focused: boolean
   iconSize: number
+  activeTintColor: string
   inactiveTintColor: string
   renderIcon: (options: TabbarIconProps) => React.ReactNode
 }) => {
@@ -211,7 +233,7 @@ const TabIcon = ({
           {renderIcon({
             focused: true,
             size: iconSize,
-            color: accentColor,
+            color: activeTintColor,
           })}
         </Animated.View>
       )}

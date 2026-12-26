@@ -9,7 +9,7 @@ import { t } from "i18next"
 import { useCallback } from "react"
 import { Image } from "react-native"
 
-import { getSyncCookieHeader } from "@/src/lib/auth"
+import { getCookie, getSyncCookieHeader } from "@/src/lib/auth"
 import {
   buildSelfhostImageHeaders,
   isSameOriginAsApi,
@@ -17,8 +17,17 @@ import {
 } from "@/src/lib/image-source"
 import { isAndroid, isNative } from "@/src/lib/platform"
 import { proxyEnv } from "@/src/lib/proxy-env"
-import { isSelfhostQA } from "@/src/lib/selfhost-config"
-import { selfhostQANativeHeader, selfhostQAScheme } from "@/src/lib/selfhost-qa"
+import { isSelfhostQA, selfhostQAOrigin } from "@/src/lib/selfhost-config"
+import {
+  resolveSelfhostProtectedMediaUrl,
+  runWithSelfhostProtectedMediaFile,
+} from "@/src/lib/selfhost-media"
+import {
+  ensureSelfhostTempMediaStartupCleanup,
+  markSelfhostTempMediaActive,
+  unmarkSelfhostTempMediaActive,
+} from "@/src/lib/selfhost-media-cache-cleanup"
+import { selfhostQAFetch, selfhostQANativeHeader, selfhostQAScheme } from "@/src/lib/selfhost-qa"
 import { toast } from "@/src/lib/toast"
 
 const buildSafeHeaders = createBuildSafeHeaders(proxyEnv.WEB_URL, [
@@ -122,19 +131,56 @@ const getImageData = async (imageUrl: string) => {
   return croppedImage
 }
 
-const createTempFile = async (base64: string, filename: string) => {
+const deleteCacheTempFile = async (filePath: string): Promise<void> => {
+  try {
+    await FileSystem.deleteAsync(filePath, { idempotent: true })
+  } catch {
+    // Ignore cleanup errors for temporary cache files
+  }
+}
+
+const writeCacheTempFile = async (filename: string, base64: string): Promise<string> => {
   if (!FileSystem.cacheDirectory) {
     throw new Error("Cache directory is not available")
   }
   const fileUri = await FileSystem.getInfoAsync(FileSystem.cacheDirectory)
-  const filePath = `${fileUri.uri}/${filename}`
-  await FileSystem.writeAsStringAsync(filePath, base64, {
-    encoding: FileSystem.EncodingType.Base64,
-  })
+  const baseDir = fileUri.uri.replace(/\/+$/, "")
+  const filePath = `${baseDir}/${filename}`
+  try {
+    await FileSystem.writeAsStringAsync(filePath, base64, {
+      encoding: FileSystem.EncodingType.Base64,
+    })
+  } catch (error) {
+    await deleteCacheTempFile(filePath)
+    throw error
+  }
+  return filePath
+}
 
+const writeProtectedCacheTempFile = async (filename: string, base64: string): Promise<string> => {
+  await ensureSelfhostTempMediaStartupCleanup()
+  markSelfhostTempMediaActive(filename)
+  try {
+    return await writeCacheTempFile(filename, base64)
+  } catch (error) {
+    unmarkSelfhostTempMediaActive(filename)
+    throw error
+  }
+}
+
+const deleteProtectedCacheTempFile = async (filePath: string): Promise<void> => {
+  try {
+    await deleteCacheTempFile(filePath)
+  } finally {
+    unmarkSelfhostTempMediaActive(filePath)
+  }
+}
+
+const createTempFile = async (base64: string, filename: string) => {
+  const filePath = await writeCacheTempFile(filename, base64)
   return {
     filePath,
-    cleanup: () => FileSystem.deleteAsync(filePath),
+    cleanup: () => deleteCacheTempFile(filePath),
   }
 }
 
@@ -146,28 +192,82 @@ export function extractFilenameFromUrl(uri: string): string {
 }
 
 export async function shareImage({ uri }: { uri: string }) {
-  if (!(await Sharing.isAvailableAsync())) {
-    // TODO might need to give an error to the user in this case -prf
+  try {
+    if (await Sharing.isAvailableAsync()) {
+      await shareAvailableImage(uri)
+      return
+    }
+  } catch {
+    // Never expose private file paths or media URLs in notifications.
+  }
+  toast.error(t("image.share_failed"))
+}
+
+async function shareAvailableImage(uri: string) {
+  const protectedMediaUrl = resolveSelfhostProtectedMediaUrl(uri, selfhostQAOrigin, isSelfhostQA)
+  if (protectedMediaUrl) {
+    await runWithSelfhostProtectedMediaFile({
+      url: protectedMediaUrl,
+      origin: selfhostQAOrigin,
+      isSelfhost: isSelfhostQA,
+      fetchFn: selfhostQAFetch,
+      getCookie,
+      nativeHeader: selfhostQANativeHeader,
+      expoOrigin: `${selfhostQAScheme}://`,
+      writeTempFile: writeProtectedCacheTempFile,
+      deleteTempFile: deleteProtectedCacheTempFile,
+      action: async ({ filePath, mimeType }) => {
+        await Sharing.shareAsync(filePath, {
+          mimeType,
+          dialogTitle: t("image.share"),
+        })
+      },
+    })
     return
   }
+
   const croppedImage = await getImageData(uri)
   const filename = `${extractFilenameFromUrl(uri)}.png`
 
   const { filePath, cleanup } = await createTempFile(croppedImage.base64, filename)
-  await Sharing.shareAsync(filePath, {
-    mimeType: "image/png",
-    dialogTitle: t("image.share"),
-  })
-
-  cleanup()
+  try {
+    await Sharing.shareAsync(filePath, {
+      mimeType: "image/png",
+      dialogTitle: t("image.share"),
+    })
+  } finally {
+    await cleanup()
+  }
 }
 
 export const saveImageToMediaLibrary = async ({ uri }: { uri: string }) => {
+  const protectedMediaUrl = resolveSelfhostProtectedMediaUrl(uri, selfhostQAOrigin, isSelfhostQA)
+  if (protectedMediaUrl) {
+    await runWithSelfhostProtectedMediaFile({
+      url: protectedMediaUrl,
+      origin: selfhostQAOrigin,
+      isSelfhost: isSelfhostQA,
+      fetchFn: selfhostQAFetch,
+      getCookie,
+      nativeHeader: selfhostQANativeHeader,
+      expoOrigin: `${selfhostQAScheme}://`,
+      writeTempFile: writeProtectedCacheTempFile,
+      deleteTempFile: deleteProtectedCacheTempFile,
+      action: async ({ filePath }) => {
+        await Asset.create(filePath)
+      },
+    })
+    return
+  }
+
   const croppedImage = await getImageData(uri)
   const filename = `${extractFilenameFromUrl(uri)}.png`
   const { filePath, cleanup } = await createTempFile(croppedImage.base64, filename)
-  await Asset.create(filePath)
-  cleanup()
+  try {
+    await Asset.create(filePath)
+  } finally {
+    await cleanup()
+  }
 }
 
 /**
@@ -194,8 +294,8 @@ export function useSaveImageToMediaLibrary() {
         try {
           await saveImageToMediaLibrary({ uri })
           toast.success(t("image.saved"))
-        } catch (e) {
-          toast.error(t("image.save_failed", { error: String(e) }))
+        } catch {
+          toast.error(t("image.save_failed"))
         }
       }
 
