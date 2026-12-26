@@ -13,6 +13,7 @@ import {
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native"
 import { useColor, useColorsVariants, useCurrentColorsVariants } from "react-native-uikit-colors"
@@ -36,8 +37,8 @@ type SetupCopy = {
 
 const labels: Record<"en" | "zh" | "ja", SetupCopy> = {
   en: {
-    subtitle: "Enter the HTTPS address of your reader.",
-    inputLabel: "Reader HTTPS address",
+    subtitle: "Enter your reader’s HTTPS URL.",
+    inputLabel: "Reader HTTPS URL",
     example: "Example: https://reader.example.com",
     submit: "Continue",
     retry: "Retry",
@@ -87,6 +88,15 @@ const presetHost = preset ? new URL(preset).host : null
 const scrollContentStyle: ViewStyle = { flexGrow: 1, justifyContent: "center" }
 
 function Setup() {
+  const { width, fontScale } = useWindowDimensions()
+  // Allow for the outer margins, field padding and Android font scaling.
+  const hintWidth = (Math.min(width, 480) - 82) / Math.max(fontScale, 1)
+  const exampleURL =
+    hintWidth >= 244
+      ? "https://reader.example.com"
+      : hintWidth >= 176
+        ? "https://example.org"
+        : "https://…"
   const colors = useCurrentColorsVariants()
   const palette = useColorsVariants()
   const alphaColors = useMemo(() => vars(getUIKitAlphaVariables(palette)), [palette])
@@ -156,23 +166,26 @@ function Setup() {
           automaticallyAdjustKeyboardInsets
         >
           <View className="w-full max-w-[480px] gap-6 self-center px-6 py-12">
-            <View className="items-center gap-2">
-              <Logo width={64} height={64} />
+            {/* Measure text at its final width so Android reserves space for each line. */}
+            <View className="w-full gap-2">
+              <View className="items-center">
+                <Logo width={64} height={64} />
+              </View>
               <Text
                 accessibilityRole="header"
-                className="mt-2 text-[30px] font-semibold leading-[36px] text-label"
+                className="mt-2 w-full text-center text-[30px] font-semibold leading-[36px] text-label"
               >
                 Folo Free
               </Text>
-              <Text className="text-center text-[16px] leading-[23px] text-secondary-label">
+              <Text className="w-full text-center text-[16px] leading-[23px] text-secondary-label">
                 {presetHost || copy.subtitle}
               </Text>
             </View>
-            <View className="gap-4">
+            <View className="w-full gap-4">
               {!preset && (
-                <View className="gap-2">
+                <View className="w-full gap-2">
                   <View
-                    className={`min-h-[52px] flex-row items-center rounded-2xl border bg-secondary-system-background px-4 ${errorReason ? "border-red" : "border-transparent"}`}
+                    className={`min-h-[52px] w-full flex-row items-center rounded-2xl border bg-secondary-system-background px-4 ${errorReason ? "border-red" : "border-transparent"}`}
                   >
                     <TextInput
                       testID="qa-origin"
@@ -189,7 +202,7 @@ function Setup() {
                       importantForAutofill="no"
                       keyboardType="url"
                       returnKeyType="go"
-                      placeholder="https://reader.example.com"
+                      placeholder={exampleURL}
                       value={input}
                       onChangeText={handleChangeText}
                       onSubmitEditing={save}
@@ -200,7 +213,7 @@ function Setup() {
               {errorReason && (
                 <Text
                   accessibilityLiveRegion="polite"
-                  className="px-1 text-[14px] leading-[20px] text-red"
+                  className="w-full px-1 text-[14px] leading-[20px] text-red"
                 >
                   {copy.errors[errorReason]}
                 </Text>
@@ -212,7 +225,7 @@ function Setup() {
                 accessibilityState={{ disabled: buttonDisabled, busy: checking }}
                 disabled={buttonDisabled}
                 onPress={save}
-                className={`min-h-[50px] flex-row items-center justify-center rounded-2xl px-4 py-3 active:opacity-80 ${useDisabledSurface ? "bg-secondary-system-background" : "bg-accent"}`}
+                className={`min-h-[50px] w-full flex-row items-center justify-center rounded-2xl px-4 py-3 active:opacity-80 ${useDisabledSurface ? "bg-secondary-system-background" : "bg-accent"}`}
               >
                 {checking ? (
                   <ActivityIndicator color="#171717" />
@@ -220,8 +233,8 @@ function Setup() {
                   <Text
                     className={
                       useDisabledSurface
-                        ? "text-center text-[18px] font-semibold text-secondary-label"
-                        : "text-center text-[18px] font-semibold text-black"
+                        ? "flex-1 text-center text-[18px] font-semibold text-secondary-label"
+                        : "flex-1 text-center text-[18px] font-semibold text-black"
                     }
                   >
                     {buttonTitle}
