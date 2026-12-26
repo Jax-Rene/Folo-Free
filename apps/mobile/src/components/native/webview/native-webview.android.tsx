@@ -9,87 +9,25 @@ import { runOnJS, runOnUI } from "react-native-reanimated"
 import type { WebViewNavigation, WebViewProps } from "react-native-webview"
 import WebView from "react-native-webview"
 
-import { getCookie } from "@/src/lib/auth"
+import { getCookie, onAuthClear } from "@/src/lib/auth"
 import { openLink } from "@/src/lib/native"
 import { isSelfhostQA, selfhostQAOrigin } from "@/src/lib/selfhost-config"
-import { selfhostQAFetch } from "@/src/lib/selfhost-qa"
+import { createSelfhostMediaDataUriLoader } from "@/src/lib/selfhost-media"
+import { selfhostQAFetch, selfhostQANativeHeader, selfhostQAScheme } from "@/src/lib/selfhost-qa"
 
 import { useLightboxControls } from "../../ui/lightbox/lightboxState"
 import { htmlUrl } from "./constants"
 import { atEnd, atStart, createSelfhostMediaBridge, readerBridge } from "./injected-js"
 
-const MAX_SELFHOST_MEDIA_CACHE = 30
-const MAX_SELFHOST_MEDIA_BYTES = 8 * 1024 * 1024
-const selfhostMediaCache = new Map<string, string>()
-const selfhostMediaInFlight = new Map<string, Promise<string | null>>()
-const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-const bytesToBase64 = (bytes: Uint8Array): string => {
-  const chunks: string[] = []
-  const chunkSize = 0x3000
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const end = Math.min(offset + chunkSize, bytes.length)
-    let out = ""
-    for (let i = offset; i < end; i += 3) {
-      const b0 = bytes[i]!
-      const hasB1 = i + 1 < end
-      const hasB2 = i + 2 < end
-      const b1 = hasB1 ? bytes[i + 1]! : 0
-      const b2 = hasB2 ? bytes[i + 2]! : 0
-      out += BASE64_CHARS[b0 >> 2]
-      out += BASE64_CHARS[((b0 & 3) << 4) | (b1 >> 4)]
-      out += hasB1 ? BASE64_CHARS[((b1 & 15) << 2) | (b2 >> 6)] : "="
-      out += hasB2 ? BASE64_CHARS[b2 & 63] : "="
-    }
-    chunks.push(out)
-  }
-  return chunks.join("")
-}
-
-const fetchSelfhostMediaDataUri = async (url: string): Promise<string | null> => {
-  if (!isSelfhostQA || !selfhostQAOrigin) return null
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return null
-  }
-  if (parsed.origin !== selfhostQAOrigin || !parsed.pathname.startsWith("/media/")) return null
-
-  const cached = selfhostMediaCache.get(url)
-  if (cached) return cached
-
-  const existing = selfhostMediaInFlight.get(url)
-  if (existing) return existing
-
-  const task = (async () => {
-    try {
-      const cookie = await getCookie()
-      const response = await selfhostQAFetch(url, {
-        headers: cookie ? { cookie } : undefined,
-      })
-      if (!response.ok) return null
-      const contentType = (response.headers.get("content-type") || "").split(";")[0]?.trim() || ""
-      if (!/^image\/(?:png|jpeg|webp|avif|gif)$/i.test(contentType)) return null
-      const buffer = await response.arrayBuffer()
-      if (buffer.byteLength === 0 || buffer.byteLength > MAX_SELFHOST_MEDIA_BYTES) return null
-      const dataUri = `data:${contentType};base64,${bytesToBase64(new Uint8Array(buffer))}`
-      if (selfhostMediaCache.size >= MAX_SELFHOST_MEDIA_CACHE) {
-        const oldest = selfhostMediaCache.keys().next().value
-        if (oldest) selfhostMediaCache.delete(oldest)
-      }
-      selfhostMediaCache.set(url, dataUri)
-      return dataUri
-    } catch {
-      return null
-    } finally {
-      selfhostMediaInFlight.delete(url)
-    }
-  })()
-
-  selfhostMediaInFlight.set(url, task)
-  return task
-}
+const selfhostMediaLoader = createSelfhostMediaDataUriLoader({
+  origin: () => selfhostQAOrigin,
+  isSelfhost: () => isSelfhostQA,
+  fetchFn: selfhostQAFetch,
+  getCookie,
+  nativeHeader: selfhostQANativeHeader,
+  expoOrigin: `${selfhostQAScheme}://`,
+})
+onAuthClear(selfhostMediaLoader.clear)
 
 type WebViewRef = WebView<WebViewProps>
 
@@ -214,7 +152,7 @@ export const NativeWebView: React.ComponentType<
             case "loadSelfhostMedia": {
               const mediaUrl = parsed.payload?.url
               if (typeof mediaUrl !== "string") return
-              void fetchSelfhostMediaDataUri(mediaUrl).then((dataUri) => {
+              void selfhostMediaLoader.load(mediaUrl).then((dataUri) => {
                 webViewRef.current?.injectJavaScript(
                   `window.__FO_RESOLVE_SELFHOST_MEDIA__?.(${JSON.stringify(mediaUrl)}, ${JSON.stringify(dataUri)}); true;`,
                 )

@@ -126,6 +126,11 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
+      - name: Verify accepted server addresses
+        working-directory: apps/selfhost-android
+        run: |
+          javac -encoding UTF-8 --release 8 -Xlint:all,-options,-deprecation -Werror -d "$RUNNER_TEMP" ServerOrigin.java ServerOriginTest.java
+          java -cp "$RUNNER_TEMP" dev.jaxrene.folofree.ServerOriginTest
       - name: Verify with a disposable certificate only
         run: |
           bash -n apps/selfhost-android/build.sh

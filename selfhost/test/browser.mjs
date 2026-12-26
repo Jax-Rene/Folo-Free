@@ -198,16 +198,127 @@ try {
     await mobile.setViewportSize({ width: 390, height: 844 })
     await mobile.goto(`${origin}/mobile`)
     await mobile.locator(".item").first().click()
+    await expect(mobile.locator("dialog")).toBeVisible()
+    await expect(mobile.locator("[data-ai=summary]")).toBeEnabled()
+    const settingsToggle = mobile.getByRole("button", { name: "阅读设置" })
+    await expect(settingsToggle).toBeVisible()
+    await expect(settingsToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(settingsToggle).toHaveAttribute("aria-controls", "ai-settings")
+    await expect(mobile.locator("#ai-settings")).toBeHidden()
+    // Verify opaque article layer, background scroll lock, compact single-row toolbar and 44px touch targets.
+    const layout = await mobile.evaluate(() => {
+      const dialog = document.querySelector("dialog")
+      const header = dialog.querySelector("header")
+      const article = dialog.querySelector("article")
+      const byline = dialog.querySelector("#byline")
+      const actions = dialog.querySelector(".actions")
+      const content = dialog.querySelector("#content")
+      const main = document.querySelector("main")
+      const buttons = [...actions.querySelectorAll("button")].map((b) => {
+        const r = b.getBoundingClientRect()
+        return { top: r.top, width: r.width, height: r.height }
+      })
+      return {
+        dialogBg: getComputedStyle(dialog).backgroundColor,
+        mainVisibility: getComputedStyle(main).visibility,
+        mainAriaHidden: main.getAttribute("aria-hidden"),
+        htmlLocked:
+          document.documentElement.classList.contains("article-open") &&
+          getComputedStyle(document.documentElement).overflowY === "hidden",
+        bodyLocked:
+          document.body.classList.contains("article-open") &&
+          getComputedStyle(document.body).overflowY === "hidden",
+        headerBottom: header.getBoundingClientRect().bottom,
+        articleTop: article.getBoundingClientRect().top,
+        bylineTop: byline.getBoundingClientRect().top,
+        actionsHeight: actions.getBoundingClientRect().height,
+        actionsBottom: actions.getBoundingClientRect().bottom,
+        contentTop: content.getBoundingClientRect().top,
+        buttons,
+        noOverflow:
+          document.documentElement.scrollWidth <= window.innerWidth &&
+          dialog.scrollWidth <= dialog.clientWidth,
+      }
+    })
+    assert.equal(layout.dialogBg, "rgb(255, 255, 255)")
+    assert.equal(layout.mainVisibility, "hidden")
+    assert.equal(layout.mainAriaHidden, "true")
+    assert.equal(layout.htmlLocked, true)
+    assert.equal(layout.bodyLocked, true)
+    assert.ok(layout.headerBottom <= layout.articleTop + 1)
+    assert.ok(layout.headerBottom <= layout.bylineTop)
+    assert.ok(layout.actionsHeight <= 60)
+    assert.ok(layout.actionsBottom <= layout.contentTop + 1)
+    assert.equal(layout.buttons.length, 3)
+    for (const btn of layout.buttons) {
+      assert.ok(btn.height >= 44 && btn.width >= 44)
+      assert.ok(Math.abs(btn.top - layout.buttons[0].top) <= 4)
+    }
+    assert.equal(layout.noOverflow, true)
     await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
     await expect(mobile.locator("#translation")).toHaveValue("en")
     await mobile.locator("[data-ai=translation]").click()
     await expect(mobile.locator("#content p span[lang=en]")).toHaveCount(2)
     await mobile.screenshot({ path: join(screens, "07-mobile.png") })
+    await settingsToggle.click()
+    await expect(settingsToggle).toHaveAttribute("aria-expanded", "true")
+    await expect(mobile.locator("#ai-settings")).toBeVisible()
+    await expect(mobile.getByLabel("摘要语言")).toBeVisible()
+    await expect(mobile.getByLabel("翻译语言")).toBeVisible()
+    await expect(mobile.getByLabel("AI 提供商")).toBeVisible()
+    const expandedLayout = await mobile.evaluate(() => {
+      const panel = document.querySelector("#ai-settings").getBoundingClientRect()
+      const content = document.querySelector("#content").getBoundingClientRect()
+      return { panelBottom: panel.bottom, contentTop: content.top }
+    })
+    assert.ok(expandedLayout.panelBottom <= expandedLayout.contentTop + 1)
     await mobile.locator("#translation").selectOption("ja")
     await expect(mobile.locator("#content span[lang]")).toHaveCount(0)
+    await expect(mobile.locator("#translation")).toBeEnabled()
     await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
+    // Verify narrow 320px viewport with enlarged text has no horizontal overflow.
+    await mobile.setViewportSize({ width: 320, height: 640 })
+    await mobile.evaluate(() => {
+      document.documentElement.style.fontSize = "150%"
+    })
+    const narrowOverflow = await mobile.evaluate(() => {
+      const dialog = document.querySelector("dialog")
+      return (
+        document.documentElement.scrollWidth > window.innerWidth ||
+        dialog.scrollWidth > dialog.clientWidth
+      )
+    })
+    assert.equal(narrowOverflow, false)
+    await mobile.evaluate(() => {
+      document.documentElement.style.fontSize = ""
+    })
+    await mobile.setViewportSize({ width: 390, height: 844 })
+    // Verify favorite toggle and Back navigation restore the list cleanly.
+    const saveBtn = mobile.locator("#save")
+    if ((await saveBtn.getAttribute("aria-pressed")) === "true") {
+      await saveBtn.click()
+      await expect(saveBtn).toHaveAttribute("aria-pressed", "false")
+    }
+    await saveBtn.click()
+    await expect(saveBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(saveBtn).toContainText("已收藏")
+    await mobile.locator("#back").click()
+    await expect(mobile.locator("dialog")).toBeHidden()
+    await expect(mobile.locator("body")).not.toHaveClass(/article-open/)
+    await expect(mobile.locator("main")).toBeVisible()
+    await expect(mobile.locator(".item").first()).toContainText("已收藏")
+    // Verify opening another article collapses settings while keeping saved language choices.
+    await mobile.locator(".item").nth(1).click()
+    await expect(mobile.locator("dialog")).toBeVisible()
+    await expect(mobile.locator("[data-ai=summary]")).toBeEnabled()
+    await expect(settingsToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(mobile.locator("#ai-settings")).toBeHidden()
+    await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
+    await expect(mobile.locator("#translation")).toHaveValue("ja")
+    await mobile.locator("#back").click()
+    await expect(mobile.locator("dialog")).toBeHidden()
     await mobile.close()
-    console.log("PASS mobile translation + independent language preferences")
+    console.log("PASS mobile reader + settings toggle + favorite + back")
   }
   await page.getByTestId("local-manage").click()
   await page.locator("#logout").click()

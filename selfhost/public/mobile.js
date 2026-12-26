@@ -1,13 +1,21 @@
 const $ = (selector) => document.querySelector(selector)
 const dialog = $("dialog")
+const main = $("main")
 const list = $("#list")
 const source = $("#source")
 const statusBox = $("#status")
+const output = $("output")
+const aiButtons = document.querySelectorAll("[data-ai]")
+const settingsToggle = $("#ai-settings-toggle")
+const settingsPanel = $("#ai-settings")
 const pageSize = 30
 let filter = "all"
 let cursor
 let generation = 0
+let openToken = 0
 let current
+const listRows = new Map()
+const activeMutations = new Map()
 let aiRequest
 let translationAbort
 let translationState
@@ -19,26 +27,43 @@ async function request(path, method = "GET", body, signal) {
     body: JSON.stringify(body),
     signal,
   })
-  if (res.status === 401) location.replace("/login")
+  if (res.status === 401) {
+    window.location.replace("/login")
+    throw new Error("登录已过期，请重新登录。")
+  }
   if (!res.ok) {
     if (res.status === 503) {
-      throw new Error("请先在服务器配置 AI 密钥（GEMINI_API_KEY 或 DEEPSEEK_API_KEY）。")
+      throw new Error("未配置 AI 密钥，请先在服务端设置。")
     }
     let detail = ""
     try {
       const errJson = await res.json()
-      if (errJson && typeof errJson.message === "string") detail = errJson.message
+      if (errJson && typeof errJson.message === "string") detail = errJson.message.trim()
     } catch {
       /* ignore */
     }
+    if (detail.length > 100) detail = `${detail.slice(0, 100)}…`
     throw new Error(detail ? `请求失败：${detail}` : "请求失败，请重试。")
   }
   const json = await res.json()
   return json.data ?? json
 }
-function showError(e) {
-  statusBox.textContent = e.message
+function errorText(e) {
+  if (e && e.name === "TypeError") return "网络连接失败，请稍后重试。"
+  return (e && e.message) || "请求失败，请重试。"
 }
+function showError(e) {
+  statusBox.textContent = errorText(e)
+}
+function setOutput(text, isError = false) {
+  output.textContent = text
+  output.classList.toggle("error", Boolean(text && isError))
+}
+function setSettingsOpen(open) {
+  settingsPanel.hidden = !open
+  settingsToggle.setAttribute("aria-expanded", String(open))
+}
+settingsToggle.onclick = () => setSettingsOpen(settingsPanel.hidden)
 function meta(row) {
   const date = new Date(row.entries.publishedAt)
   return [
@@ -55,40 +80,104 @@ function element(tag, text, cls) {
   if (cls) el.className = cls
   return el
 }
+function nextMutation(id, field) {
+  const key = `${field}:${id}`
+  const token = Symbol(field)
+  activeMutations.set(key, token)
+  const isLatest = () => activeMutations.get(key) === token
+  return {
+    isLatest,
+    finish: () => {
+      if (isLatest()) activeMutations.delete(key)
+    },
+  }
+}
+function shouldHideRow(row) {
+  return (filter === "unread" && row.read) || (filter === "saved" && !row.collections)
+}
+function syncButton(button, row) {
+  button.classList.toggle("seen", Boolean(row.read))
+  const metaEl = button.querySelector(".meta")
+  if (metaEl) metaEl.textContent = meta(row)
+}
+function syncListEntry(id, patch, { focus = false } = {}) {
+  const entry = listRows.get(id)
+  if (!entry || !entry.button.isConnected) return
+  if ("read" in patch) entry.row.read = patch.read
+  if ("collections" in patch) entry.row.collections = patch.collections
+  const active = current?.item.entries.id === id
+  if (!active && !entry.button.disabled && shouldHideRow(entry.row)) {
+    entry.button.remove()
+    listRows.delete(id)
+    if (!list.children.length && !dialog.open) load().catch(showError)
+    return
+  }
+  syncButton(entry.button, entry.row)
+  if (focus) entry.button.focus({ preventScroll: true })
+}
+function applyMutationResult(target, token, patch) {
+  const id = target.item.entries.id
+  if (isActiveArticle(target, token)) {
+    controls()
+    return
+  }
+  if (current && current.item.entries.id === id) {
+    if ("read" in patch) current.item.read = patch.read
+    if ("collections" in patch) current.item.collections = patch.collections
+    if (dialog.open) controls()
+  }
+  syncListEntry(id, patch)
+}
 function render(row) {
   const button = element("button", "", "item")
-  button.classList.toggle("seen", row.read)
+  button.classList.toggle("seen", Boolean(row.read))
   button.append(
     element("span", meta(row), "meta"),
     element("strong", row.entries.title),
     element("span", row.entries.description, "preview"),
   )
+  listRows.set(row.entries.id, { button, row })
   button.onclick = async () => {
+    const token = ++openToken
+    let target
     button.disabled = true
     try {
-      const item = await request("/entries?id=" + encodeURIComponent(row.entries.id))
-      if (!button.isConnected) return
-      current = { item, button }
+      const item = await request(`/entries?id=${encodeURIComponent(row.entries.id)}`)
+      if (token !== openToken || !button.isConnected) return
+      button.disabled = false
+      target = { item, button }
+      current = target
       $("#byline").textContent = meta(item)
       $("h1").textContent = item.entries.title
       // Only the server-sanitized feed body is HTML. Other fields use textContent.
       $("#content").innerHTML = item.entries.content
       $("#original").href = item.entries.url
-      $("output").textContent = ""
+      setOutput("")
       $("#abstract").textContent = ""
       $("#translated-title").textContent = ""
+      setSettingsOpen(false)
       for (const button of aiButtons) button.setAttribute("aria-pressed", "false")
+      $("#read").disabled = false
+      $("#save").disabled = false
       loadLanguages()
       controls()
-      history.pushState({ article: true }, "", "#article")
-      dialog.showModal()
-      dialog.scrollTop = 0
-      if (!item.read) await mark(current, true)
+      openArticle()
+      if (!item.read) await mark(target, true, token)
     } catch (e) {
-      if (dialog.open) $("output").textContent = e.message
-      else showError(e)
+      if (token !== openToken) return
+      if (target) {
+        if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
+      } else if (button.isConnected) {
+        showError(e)
+      }
     } finally {
-      button.disabled = false
+      if (!target) {
+        button.disabled = false
+        // Re-check row visibility if an in-flight read/save settled while reopen was pending.
+        if (button.isConnected && listRows.get(row.entries.id)?.button === button) {
+          syncListEntry(row.entries.id, {})
+        }
+      }
     }
   }
   return button
@@ -97,6 +186,7 @@ async function load(append = false) {
   const version = ++generation
   if (!append) {
     cursor = undefined
+    listRows.clear()
     list.replaceChildren()
   }
   $("#more").hidden = true
@@ -128,38 +218,55 @@ function controls() {
   $("#save").textContent = item.collections ? "★ 已收藏" : "☆ 收藏"
   $("#save").setAttribute("aria-pressed", String(!!item.collections))
 }
-async function mark(target, read) {
+function isActiveArticle(target, token) {
+  return Boolean(target) && current === target && token === openToken
+}
+async function mark(target, read, token = openToken) {
   const id = target.item.entries.id
-  $("#read").disabled = true
+  const mutation = nextMutation(id, "read")
+  if (isActiveArticle(target, token)) $("#read").disabled = true
   try {
     await request("/reads", read ? "POST" : "DELETE", read ? { entryIds: [id] } : { id })
+    if (!mutation.isLatest()) return
     target.item.read = read
-    if (current === target) controls()
+    applyMutationResult(target, token, { read })
   } finally {
-    $("#read").disabled = false
+    mutation.finish()
+    if (isActiveArticle(target, token)) $("#read").disabled = false
   }
 }
-$("#read").onclick = () =>
-  mark(current, !current.item.read).catch((e) => {
-    $("output").textContent = e.message
+$("#read").onclick = () => {
+  const target = current
+  if (!target) return
+  const token = openToken
+  mark(target, !target.item.read, token).catch((e) => {
+    if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
   })
+}
 $("#save").onclick = async () => {
   const target = current
+  if (!target) return
+  const token = openToken
+  const item = target.item
+  const id = item.entries.id
+  const save = !item.collections
+  const mutation = nextMutation(id, "save")
   $("#save").disabled = true
   try {
-    const item = target.item
-    await request("/collections", item.collections ? "DELETE" : "POST", { id: item.entries.id })
-    item.collections = item.collections ? undefined : { createdAt: new Date().toISOString() }
-    if (current === target) controls()
+    await request("/collections", save ? "POST" : "DELETE", { id })
+    if (!mutation.isLatest()) return
+    const collections = save ? { createdAt: new Date().toISOString() } : undefined
+    item.collections = collections
+    applyMutationResult(target, token, { collections })
   } catch (e) {
-    $("output").textContent = e.message
+    if (isActiveArticle(target, token) && dialog.open) setOutput(errorText(e), true)
   } finally {
-    $("#save").disabled = false
+    mutation.finish()
+    if (isActiveArticle(target, token)) $("#save").disabled = false
   }
 }
-const aiButtons = document.querySelectorAll("[data-ai]")
 function disableAI(disabled) {
-  for (const control of document.querySelectorAll(".actions button, .actions select"))
+  for (const control of document.querySelectorAll("[data-ai], #ai-settings select"))
     control.disabled = disabled
 }
 function resetAI(button) {
@@ -186,9 +293,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
   const signal = translationAbort.signal
   state.inFlight.add(start)
   if (!isPrefetch) {
-    $("output").textContent = state.total
-      ? `正在生成… (${state.translatedCount}/${state.total})`
-      : "正在生成…"
+    setOutput(state.total ? `正在生成… (${state.translatedCount}/${state.total})` : "正在生成…")
   }
   try {
     const result = await request(
@@ -220,7 +325,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
     dialog.scrollTop = scrollTop
     const trButton = document.querySelector("[data-ai=translation]")
     if (trButton) trButton.setAttribute("aria-pressed", "true")
-    $("output").textContent = ""
+    setOutput("")
     if (!isPrefetch && !result.done) {
       const nextSequential = start + translationChunkSize
       const prefetchStart =
@@ -235,7 +340,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
     }
   } catch (e) {
     if (!signal.aborted && translationState === state && !isPrefetch) {
-      $("output").textContent = e.message
+      setOutput(errorText(e), true)
     }
   } finally {
     state.inFlight.delete(start)
@@ -275,7 +380,7 @@ async function loadLanguages() {
       providerSelect.value = activeProvider
       providerSelect.onchange = async () => {
         disableAI(true)
-        $("output").textContent = ""
+        setOutput("")
         try {
           const value = providerSelect.value
           const next = await request("/local/ai-languages", "PATCH", { provider: value })
@@ -286,7 +391,7 @@ async function loadLanguages() {
         } catch (e) {
           if (target !== current) return
           providerSelect.value = activeProvider
-          $("output").textContent = e.message
+          setOutput(errorText(e), true)
         } finally {
           if (target === current) disableAI(false)
         }
@@ -294,13 +399,13 @@ async function loadLanguages() {
     }
     for (const button of aiButtons) {
       const action = button.dataset.ai
-      const select = $("#" + action)
+      const select = $(`#${action}`)
       select.replaceChildren(new Option("默认简中", ""))
       for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code))
       select.value = preferences[action]
       select.onchange = async () => {
         disableAI(true)
-        $("output").textContent = ""
+        setOutput("")
         try {
           const value = select.value
           await request("/local/ai-languages", "PATCH", { action, language: value })
@@ -310,7 +415,7 @@ async function loadLanguages() {
         } catch (e) {
           if (target !== current) return
           select.value = preferences[action]
-          $("output").textContent = e.message
+          setOutput(errorText(e), true)
         } finally {
           if (target === current) disableAI(false)
         }
@@ -318,12 +423,12 @@ async function loadLanguages() {
     }
     disableAI(false)
   } catch (e) {
-    if (target === current) $("output").textContent = e.message
+    if (target === current) setOutput(errorText(e), true)
   }
 }
 for (const button of aiButtons) {
   button.onclick = async () => {
-    $("output").textContent = ""
+    setOutput("")
     if (button.getAttribute("aria-pressed") === "true") return resetAI(button)
     const action = button.dataset.ai
     if (action === "translation") {
@@ -342,7 +447,7 @@ for (const button of aiButtons) {
     aiRequest = new AbortController()
     const signal = aiRequest.signal
     disableAI(true)
-    $("output").textContent = "正在生成…"
+    setOutput("正在生成…")
     try {
       const result = await request(
         "/local/ai",
@@ -350,39 +455,67 @@ for (const button of aiButtons) {
         {
           id: current.item.entries.id,
           action,
-          language: $("#" + action).value || "zh-CN",
+          language: $(`#${action}`).value || "zh-CN",
           provider: $("#provider")?.value || undefined,
         },
         signal,
       )
       if (signal.aborted) return
-      $("output").textContent = ""
+      setOutput("")
       $("#abstract").textContent = result.text
       button.setAttribute("aria-pressed", "true")
     } catch (e) {
-      if (!signal.aborted) $("output").textContent = e.message
+      if (!signal.aborted) setOutput(errorText(e), true)
     } finally {
       if (!signal.aborted) disableAI(false)
     }
   }
 }
-$("#back").onclick = () => history.back()
-dialog.oncancel = (e) => {
-  e.preventDefault()
-  history.back()
+function openArticle() {
+  if (!dialog.open) {
+    dialog.showModal()
+    history.pushState({ article: true }, "", "#article")
+  }
+  document.documentElement.classList.add("article-open")
+  document.body.classList.add("article-open")
+  if (main) main.setAttribute("aria-hidden", "true")
+  dialog.scrollTop = 0
 }
-window.onpopstate = () => {
+function requestClose() {
   if (!dialog.open) return
+  if (history.state && history.state.article) history.back()
+  else dialog.close()
+}
+function finishClose() {
+  openToken++
   aiRequest?.abort()
   cancelTranslation()
-  dialog.close()
-  const { button, item } = current
-  if ((filter === "unread" && item.read) || (filter === "saved" && !item.collections))
-    button.remove()
-  else button.replaceWith(render(item))
-  if (!list.children.length) load().catch(showError)
+  setSettingsOpen(false)
+  $("#read").disabled = false
+  $("#save").disabled = false
+  document.documentElement.classList.remove("article-open")
+  document.body.classList.remove("article-open")
+  if (main) main.removeAttribute("aria-hidden")
+  const closed = current
+  current = undefined
+  if (!closed) return
+  const { item } = closed
+  syncListEntry(
+    item.entries.id,
+    { read: item.read, collections: item.collections },
+    { focus: true },
+  )
 }
-if (location.hash === "#article") history.replaceState(null, "", location.pathname)
+$("#back").onclick = () => requestClose()
+dialog.oncancel = (e) => {
+  e.preventDefault()
+  requestClose()
+}
+dialog.addEventListener("close", finishClose)
+window.onpopstate = () => {
+  if (dialog.open) dialog.close()
+}
+if (window.location.hash === "#article") history.replaceState(null, "", window.location.pathname)
 for (const button of document.querySelectorAll("[data-filter]")) {
   button.onclick = () => {
     filter = button.dataset.filter
@@ -399,7 +532,7 @@ $("#refresh").onclick = async () => {
   try {
     const result = await request("/local/refresh", "POST", {})
     await init()
-    if (result.failed.length) statusBox.textContent = result.failed.length + " 个订阅源更新失败"
+    if (result.failed.length) statusBox.textContent = `${result.failed.length} 个订阅源更新失败`
   } catch (e) {
     showError(e)
   } finally {

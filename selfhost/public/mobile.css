@@ -1,18 +1,32 @@
 :root {
   font:
-    16px/1.55 -apple-system,
+    100%/1.55 -apple-system,
     BlinkMacSystemFont,
     "Noto Sans CJK SC",
     sans-serif;
   color-scheme: light dark;
-  --paper: light-dark(#fff, #18181b);
-  --ink: light-dark(#1e1e22, #f3f3f6);
-  --sub: light-dark(#6b6b73, #aaaab3);
-  --line: light-dark(#eaeaec, #333338);
-  --accent: light-dark(#c94309, #ff955d);
-  --tint: light-dark(#fff1e8, #39281e);
+  --paper: #fff;
+  --ink: #1e1e22;
+  --sub: #6b6b73;
+  --line: #eaeaec;
+  --surface: #f7f7f9;
+  --accent: #be3e0e;
+  --tint: #fff1e8;
+  --accent-line: #f3c8ae;
   background: var(--paper);
   color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #18181b;
+    --ink: #f3f3f6;
+    --sub: #aaaab3;
+    --line: #333338;
+    --surface: #232328;
+    --accent: #ff955d;
+    --tint: #39281e;
+    --accent-line: #66422e;
+  }
 }
 * {
   box-sizing: border-box;
@@ -23,6 +37,14 @@ h2,
 p,
 dialog {
   margin: 0;
+}
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+option {
+  background: var(--paper);
+  color: var(--ink);
 }
 a,
 button,
@@ -40,11 +62,18 @@ button,
 select,
 header a {
   min-height: 44px;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 550;
 }
-button:disabled {
+button:disabled,
+select:disabled {
   opacity: 0.6;
+}
+a:focus-visible,
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 main,
 article,
@@ -65,18 +94,32 @@ header,
 dialog header {
   position: sticky;
   top: 0;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   background: var(--paper);
   padding-top: calc(8px + env(safe-area-inset-top));
   padding-bottom: 8px;
   z-index: 1;
   border-bottom: 1px solid var(--line);
 }
+header a,
+header button {
+  white-space: nowrap;
+}
+dialog header button {
+  padding: 0 8px;
+  border-radius: 10px;
+}
 .brand,
 #back {
   margin-right: auto;
-  font-size: 19px;
+  font-size: 1.1875rem;
   font-weight: 750;
   gap: 8px;
+  flex-shrink: 0;
+}
+#back {
+  padding-left: 0;
 }
 .manage {
   display: flex;
@@ -89,24 +132,30 @@ article a {
   color: var(--accent);
 }
 nav {
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 6px 4px;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
 }
 nav button,
 .actions button {
-  min-width: 50px;
-  padding: 0 10px;
+  min-width: 44px;
+  padding: 0 12px;
   border-radius: 12px;
+  white-space: nowrap;
 }
 button[aria-pressed="true"],
-.actions button {
+.actions button[data-ai] {
   color: var(--accent);
   background: var(--tint);
 }
+.actions button[data-ai] {
+  border: 1px solid var(--accent-line);
+}
 select {
   min-width: 0;
-  max-width: 42%;
+  flex: 0 1 auto;
+  max-width: min(100%, 11em);
   margin-left: auto;
   text-overflow: ellipsis;
 }
@@ -117,7 +166,7 @@ small,
 .meta,
 .preview {
   color: var(--sub);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 #status:not(:empty) {
   margin: 16px 0;
@@ -135,7 +184,7 @@ small,
   padding: 10px 20px;
   border-radius: 12px;
   color: #fff;
-  background: #d64a0a;
+  background: #be3e0e;
   margin-top: 22px;
   font-weight: 600;
 }
@@ -164,7 +213,7 @@ small,
 }
 .item strong {
   display: block;
-  font-size: 18px;
+  font-size: 1.125rem;
   line-height: 1.4;
   margin: 5px 0;
 }
@@ -181,63 +230,120 @@ small,
   margin: 0 6px 2px 0;
   border-radius: 50%;
 }
-body:has(dialog[open]) {
+/* Class-based scroll lock and background paint guard for WebViews without :has() */
+html.article-open,
+body.article-open {
   overflow: hidden;
+  overscroll-behavior: none;
+}
+body.article-open main {
+  visibility: hidden;
 }
 dialog {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   background: var(--paper);
-  color: inherit;
+  color: var(--ink);
   width: 100%;
   height: 100%;
   max-width: none;
   max-height: none;
   padding: 0;
   border: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  z-index: 10;
+}
+dialog::backdrop {
+  background: var(--paper);
 }
 article {
-  padding-top: 22px;
-  font-size: 17px;
+  padding-top: 18px;
+  font-size: 1.0625rem;
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
 h1 {
-  font-size: 25px;
+  font-size: 1.5rem;
   line-height: 1.35;
-  margin: 6px 0 18px;
+  margin: 4px 0 14px;
 }
 .actions {
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
+  margin: 0 0 14px;
 }
-.actions > div {
-  display: flex;
-  align-items: center;
-  background: var(--tint);
-  border-radius: 12px;
-}
-.actions select {
-  width: 7em;
-  max-width: none;
-  padding-left: 6px;
-  border-left: 1px solid var(--line);
-  font-size: 13px;
-}
-.actions select#provider {
-  width: auto;
-  padding: 0 10px;
-  border-left: none;
-  color: var(--accent);
-}
-.actions button[aria-pressed="true"] {
+.actions button[data-ai][aria-pressed="true"] {
   background: var(--accent);
   color: var(--paper);
+  border-color: var(--accent);
+}
+.actions .settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 0 10px;
+  color: var(--sub);
+  background: transparent;
+  border: 1px solid var(--line);
+  font-weight: 500;
+}
+.actions .settings-toggle svg {
+  flex-shrink: 0;
+}
+.actions .settings-toggle[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent-line);
+}
+/* In-flow quiet panel revealed on demand so settings never cover article text */
+.ai-settings {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 2px 12px;
+  margin: 0 0 14px;
+}
+.ai-settings[hidden] {
+  display: none;
+}
+.ai-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.ai-field + .ai-field {
+  border-top: 1px solid var(--line);
+}
+.ai-field label {
+  color: var(--sub);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 4px 0;
+}
+.ai-field select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+  padding: 0 4px;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 #translated-title:not(:empty) {
-  margin: -10px 0 18px;
+  margin: -8px 0 14px;
   color: var(--sub);
-  font-size: 20px;
+  font-size: 1.25rem;
   line-height: 1.4;
 }
 #content span[lang][dir="auto"] {
@@ -247,15 +353,33 @@ h1 {
   font-weight: 400;
   line-height: 1.7;
 }
-#abstract:not(:empty),
-output:not(:empty) {
+#abstract:not(:empty) {
   display: block;
   background: var(--tint);
-  font-size: 16px;
+  border: 1px solid var(--accent-line);
+  font-size: 1rem;
+  line-height: 1.7;
   border-radius: 12px;
-  padding: 14px;
-  margin: 15px 0;
+  padding: 12px 14px;
+  margin: 0 0 16px;
   white-space: pre-wrap;
+}
+output:not(:empty) {
+  display: block;
+  background: var(--surface);
+  color: var(--sub);
+  border: 1px solid var(--line);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+}
+output.error:not(:empty) {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: var(--accent-line);
 }
 #content p,
 #content figure {
@@ -268,6 +392,7 @@ output:not(:empty) {
 #content pre,
 #content table {
   display: block;
+  max-width: 100%;
   overflow: auto;
 }
 #original {

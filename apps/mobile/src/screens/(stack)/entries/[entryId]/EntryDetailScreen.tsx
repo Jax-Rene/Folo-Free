@@ -46,6 +46,7 @@ import { Eye2CuteReIcon } from "@/src/icons/eye_2_cute_re"
 import { openLink } from "@/src/lib/native"
 import { ScreenItemContext } from "@/src/lib/navigation/ScreenItemContext"
 import type { NavigationControllerView } from "@/src/lib/navigation/types"
+import { isAndroid } from "@/src/lib/platform"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { isWebUrl } from "@/src/lib/web-url"
 import {
@@ -55,7 +56,10 @@ import {
 } from "@/src/modules/entry-content/ctx"
 import type { EntryNavigationDirection } from "@/src/modules/entry-content/entry-navigation/adjacent-entries"
 import { getAdjacentEntryIds } from "@/src/modules/entry-content/entry-navigation/adjacent-entries"
-import { ENTRY_NAVIGATION_CONTROL_INSET } from "@/src/modules/entry-content/entry-navigation/constants"
+import {
+  ENTRY_NAVIGATION_CONTROL_INSET,
+  ENTRY_NAVIGATION_CONTROL_SPACING,
+} from "@/src/modules/entry-content/entry-navigation/constants"
 import type { EntryListSource } from "@/src/modules/entry-content/entry-navigation/entry-list-source"
 import { useNavigableEntryIds } from "@/src/modules/entry-content/entry-navigation/entry-list-source"
 import { EntryNavigationControl } from "@/src/modules/entry-content/entry-navigation/EntryNavigationControl"
@@ -107,6 +111,17 @@ export const EntryDetailScreen: NavigationControllerView<{
   const splitPane = use(EntrySplitPaneContext)
   const bottomInset = splitPane ? splitPane.bottomInset : insets.bottom + floatingPlayerBarInset
   const hasNavigation = !!previousEntryId || !!nextEntryId
+  const reserveBottomChrome = isSelfhostQA && isAndroid
+  const navBaseInset = splitPane
+    ? splitPane.bottomInset
+    : Math.max(insets.bottom, ENTRY_NAVIGATION_CONTROL_SPACING) + floatingPlayerBarInset
+  // Reserve safe area, player bar, and nav pill height (incl. landscape insets.bottom === 0)
+  const reservedBottomInset = hasNavigation
+    ? navBaseInset + ENTRY_NAVIGATION_CONTROL_INSET
+    : bottomInset
+  const tabBarHeight = reserveBottomChrome
+    ? 0
+    : bottomInset + (hasNavigation ? ENTRY_NAVIGATION_CONTROL_INSET : 0)
   const { reAnimatedScrollY } = use(ScreenItemContext)
   const barsHiddenProgress = useSharedValue(0)
   const pullingUpProgress = useSharedValue(0)
@@ -138,21 +153,29 @@ export const EntryDetailScreen: NavigationControllerView<{
   )
   const navigateToNext = useCallback(() => navigate("next"), [navigate])
 
+  const reader = (
+    <EntryReader
+      key={entryId}
+      entryId={entryId}
+      view={view}
+      isInbox={isInbox}
+      enteringDirection={reading.direction}
+      onPullUpToNext={nextEntryId ? navigateToNext : undefined}
+      pullingUpProgress={pullingUpProgress}
+    />
+  )
+
   return (
     <EntryReaderBarsHiddenContext value={barsHiddenProgress}>
       <PortalProvider>
-        <BottomTabBarHeightContext
-          value={bottomInset + (hasNavigation ? ENTRY_NAVIGATION_CONTROL_INSET : 0)}
-        >
-          <EntryReader
-            key={entryId}
-            entryId={entryId}
-            view={view}
-            isInbox={isInbox}
-            enteringDirection={reading.direction}
-            onPullUpToNext={nextEntryId ? navigateToNext : undefined}
-            pullingUpProgress={pullingUpProgress}
-          />
+        <BottomTabBarHeightContext value={tabBarHeight}>
+          {reserveBottomChrome ? (
+            <View className="flex-1 overflow-hidden" style={{ marginBottom: reservedBottomInset }}>
+              {reader}
+            </View>
+          ) : (
+            reader
+          )}
           <EntryNavigationControl
             canGoPrevious={!!previousEntryId}
             canGoNext={!!nextEntryId}

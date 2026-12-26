@@ -27,6 +27,7 @@ import { PlayerAction } from "@/src/components/ui/video/PlayerAction"
 import { isIOS } from "@/src/lib/platform"
 import { player, useAudioPlayState } from "@/src/lib/player"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
+import { getEntryMetaTextClasses } from "@/src/lib/selfhost-legibility"
 import { toast } from "@/src/lib/toast"
 import { EntryListSourceContext } from "@/src/modules/entry-content/entry-navigation/entry-list-source"
 import { useIsReadingEntry } from "@/src/modules/entry-split/context"
@@ -39,6 +40,8 @@ import { EntryItemContextMenu } from "../../context-menu/entry"
 import { EntryItemSkeleton } from "../EntryListContentArticle"
 import type { EntryExtraData } from "../types"
 import { EntryTranslation } from "./EntryTranslation"
+
+const entryMetaTextClasses = getEntryMetaTextClasses(isSelfhostQA)
 
 export const EntryNormalItem = memo(
   ({
@@ -139,23 +142,28 @@ export const EntryNormalItem = memo(
           <View className="flex-1 space-y-2 self-start">
             <View className="mb-1 flex-row items-center gap-1.5 pr-2">
               <FeedIcon fallback feed={feed} size={view === FeedViewType.Notifications ? 14 : 16} />
-              <Text numberOfLines={1} className="shrink text-xs font-medium text-secondary-label">
+              <Text
+                numberOfLines={1}
+                className={cn("shrink text-xs font-medium", entryMetaTextClasses.secondary)}
+              >
                 {feedTitle || from || t("entry_list.unknown_feed")}
               </Text>
-              <Text className="text-xs font-medium text-tertiary-label">·</Text>
+              <Text className={cn("text-xs font-medium", entryMetaTextClasses.tertiary)}>·</Text>
               {estimatedMins ? (
                 <>
-                  <Text className="text-xs font-medium text-secondary-label">
+                  <Text className={cn("text-xs font-medium", entryMetaTextClasses.secondary)}>
                     {formatEstimatedMins(estimatedMins, (unit, values) =>
                       t(`time.duration.${unit}`, { ns: "common", ...values }),
                     )}
                   </Text>
-                  <Text className="text-xs font-medium text-tertiary-label">·</Text>
+                  <Text className={cn("text-xs font-medium", entryMetaTextClasses.tertiary)}>
+                    ·
+                  </Text>
                 </>
               ) : null}
               <RelativeDateTime
                 date={entry.publishedAt}
-                className="text-xs font-medium text-tertiary-label"
+                className={cn("text-xs font-medium", entryMetaTextClasses.tertiary)}
               />
             </View>
             {!!entry.title && (
@@ -174,7 +182,8 @@ export const EntryNormalItem = memo(
             {view !== FeedViewType.Notifications && !!entry.description && (
               <EntryTranslation
                 numberOfLines={2}
-                className="my-0 text-subheadline text-secondary-label"
+                // Keep text-subheadline outside cn() so tailwind-merge cannot drop it as an unknown text-* color.
+                className={`my-0 text-subheadline ${entryMetaTextClasses.secondary}`}
                 source={entry.description}
                 target={translation?.description}
                 showTranslation={!!entry.translation}
@@ -231,7 +240,7 @@ const ThumbnailImage = ({ entryId }: { entryId: string }) => {
   }, [audio, audioState, entry?.title, feed, feedTitle, image, imageError, t])
   const handleImageError = useCallback(() => {
     setImageError(true)
-  }, [])
+  }, [setImageError])
   if (!image && !audio && !video) return null
   const isSquare = thumbnailRatio === "square"
   return (

@@ -81,9 +81,11 @@ export function ReaderLogin({ origin }: { origin: string }) {
           <SubmitButton
             testID="login-submit"
             title={t("login.reader_enter")}
+            accessibilityState={{ disabled: !password || pending, busy: pending }}
             onPress={submit}
             disabled={!password}
             isLoading={pending}
+            highContrast
           />
         </View>
       </View>
