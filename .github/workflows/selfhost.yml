@@ -31,6 +31,7 @@ jobs:
       - run: |
           bash -n selfhost/package-release.sh
           bash -n selfhost/publish.sh
+          python3 selfhost/test/verify-release.py
           sh -n selfhost/up.sh
           for file in selfhost/public/*.js; do node --check "$file"; done
           FOLO_PASSWORD=$(openssl rand -hex 24) docker compose config -q

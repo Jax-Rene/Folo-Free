@@ -72,6 +72,14 @@ const enabledKey = "reader.update.enabled"
 const promptKey = "reader.update.prompt"
 const githubCooldownMs = 30 * 60_000
 const semverPattern = /^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/
+// Exact APK filenames used to match native reader builds on GitHub Releases.
+// Filename matching only prevents cross-app prompt confusion and is never security authentication.
+const nativeReaderApkNames = new Set([
+  "Folo-Free-Reader.apk",
+  "dev.jaxrene.folo.selfhost.reader.apk",
+])
+const githubReleaseUrlPattern =
+  /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/releases\/tag\/(v?\d{1,5}\.\d{1,5}\.\d{1,5})$/
 
 let stagedCode: number | undefined
 let requestedCode: number | undefined
@@ -122,20 +130,43 @@ export const readerInstallAllowed = () => updates?.canInstall() ?? false
 const notice = (message: string) => Alert.alert("Folo Free", message)
 const failed = () => notice(t("update.reader.failed"))
 
-const isAllowedGitHubUrl = (value: unknown): value is string =>
-  typeof value === "string" && value.startsWith("https://github.com/")
+const parseSemver = (value: string): string | null => {
+  const match = semverPattern.exec(value)
+  if (!match) return null
+  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`
+}
+
+const parseGitHubReleasePage = (
+  value: unknown,
+  expectedTag: string,
+): { repo: string; url: string } | null => {
+  if (typeof value !== "string" || !expectedTag) return null
+  const match = githubReleaseUrlPattern.exec(value)
+  if (!match) return null
+  const [, owner, repoName, urlTag] = match
+  if (
+    !owner ||
+    !repoName ||
+    !urlTag ||
+    owner === "." ||
+    owner === ".." ||
+    repoName === "." ||
+    repoName === ".." ||
+    urlTag !== expectedTag
+  ) {
+    return null
+  }
+  return { repo: `${owner}/${repoName}`, url: value }
+}
 
 export const openReaderUpdateUrl = async (
   update: Extract<ReaderUpdateAvailable, { source: "github" }>,
 ) => {
-  const target = isAllowedGitHubUrl(update.url)
-    ? update.url
-    : isAllowedGitHubUrl(update.downloadUrl)
-      ? update.downloadUrl
-      : null
-  if (!target) return
+  // Always open the GitHub release page so the user decides manually; never auto-install GitHub files.
+  const page = parseGitHubReleasePage(update.url, update.tag)
+  if (!page) return
   try {
-    await Linking.openURL(target)
+    await Linking.openURL(page.url)
   } catch {
     failed()
   }
@@ -189,23 +220,32 @@ async function checkGitHubRelease(
     lastGitHubCheckedAt = Date.now()
     const gh = payload.github
     if (!gh || typeof gh.version !== "string" || typeof gh.tag !== "string") return null
-    if (!isAllowedGitHubUrl(gh.url)) return null
+    const tagVersion = parseSemver(gh.tag)
+    const releaseVersion = parseSemver(gh.version)
+    if (!tagVersion || !releaseVersion || tagVersion !== releaseVersion) return null
+    const page = parseGitHubReleasePage(gh.url, gh.tag)
+    if (!page) return null
     const installedVersion = nativeApplicationVersion || "0.0.0"
-    if (compareReaderVersions(gh.version, installedVersion) <= 0) return null
-    const downloadUrl = isAllowedGitHubUrl(gh.assets?.android?.url)
-      ? gh.assets.android.url
-      : undefined
-    const downloadSize =
-      typeof gh.assets?.android?.size === "number" && gh.assets.android.size > 0
-        ? gh.assets.android.size
-        : undefined
+    if (compareReaderVersions(releaseVersion, installedVersion) <= 0) return null
+    const androidAsset = gh.assets?.android
+    if (!androidAsset || typeof androidAsset.name !== "string") return null
+    if (!nativeReaderApkNames.has(androidAsset.name)) return null
+    const expectedDownloadUrl = `https://github.com/${page.repo}/releases/download/${gh.tag}/${androidAsset.name}`
+    if (androidAsset.url !== expectedDownloadUrl) return null
+    if (
+      androidAsset.size !== undefined &&
+      (!Number.isSafeInteger(androidAsset.size) || androidAsset.size < 1)
+    ) {
+      return null
+    }
+    const downloadSize = typeof androidAsset.size === "number" ? androidAsset.size : undefined
     return {
       source: "github",
-      version: gh.version,
+      version: releaseVersion,
       tag: gh.tag,
       name: typeof gh.name === "string" && gh.name.trim() ? gh.name.trim() : gh.tag,
-      url: gh.url,
-      downloadUrl,
+      url: page.url,
+      downloadUrl: expectedDownloadUrl,
       downloadSize,
       notes: typeof gh.notes === "string" ? gh.notes.trim() : undefined,
     }
