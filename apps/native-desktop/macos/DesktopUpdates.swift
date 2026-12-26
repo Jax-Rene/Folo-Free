@@ -10,6 +10,65 @@ private final class NoUpdateRedirect: NSObject, URLSessionTaskDelegate {
   ) { completionHandler(nil) }
 }
 
+struct GitHubReleaseAsset: Decodable, Equatable, Sendable {
+  let name: String
+  let size: Int
+  let url: String
+}
+
+struct GitHubReleaseAssets: Decodable, Equatable, Sendable {
+  let android: GitHubReleaseAsset?
+  let macos: GitHubReleaseAsset?
+}
+
+struct GitHubReleaseInfo: Decodable, Equatable, Sendable {
+  let tag: String
+  let version: String
+  let name: String
+  let url: String
+  let publishedAt: String?
+  let notes: String
+  let assets: GitHubReleaseAssets
+
+  var safeDownloadURL: URL? {
+    if let mac = assets.macos?.url, mac.hasPrefix("https://github.com/"), let url = URL(string: mac)
+    {
+      return url
+    }
+    guard url.hasPrefix("https://github.com/") else { return nil }
+    return URL(string: url)
+  }
+
+  var safeReleasePageURL: URL? {
+    guard url.hasPrefix("https://github.com/") else { return nil }
+    return URL(string: url)
+  }
+}
+
+private struct UpdateInfoPayload: Decodable {
+  let github: GitHubReleaseInfo?
+}
+
+func compareNumericVersion(_ a: String, _ b: String) -> Int {
+  func parts(_ value: String) -> [Int]? {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let stripped = trimmed.hasPrefix("v") || trimmed.hasPrefix("V") ? String(trimmed.dropFirst()) : trimmed
+    let segs = stripped.split(separator: ".")
+    guard segs.count == 3 else { return nil }
+    var nums: [Int] = []
+    for seg in segs {
+      guard let n = Int(seg), n >= 0 else { return nil }
+      nums.append(n)
+    }
+    return nums
+  }
+  guard let lhs = parts(a), let rhs = parts(b) else { return 0 }
+  for i in 0..<3 where lhs[i] != rhs[i] {
+    return lhs[i] > rhs[i] ? 1 : -1
+  }
+  return 0
+}
+
 struct DesktopSource: Equatable, Sendable {
   let origin: URL
   let cookie: String
@@ -24,7 +83,7 @@ struct DesktopSource: Equatable, Sendable {
     self.cookie = cookie
   }
 
-  func check(_ app: UpdateIdentity) async throws -> MacUpdate? {
+  private func makeSession() -> URLSession {
     let config = URLSessionConfiguration.ephemeral
     config.urlCredentialStorage = nil
     config.httpCookieStorage = nil
@@ -32,7 +91,11 @@ struct DesktopSource: Equatable, Sendable {
     config.urlCache = nil
     config.timeoutIntervalForRequest = 30
     config.timeoutIntervalForResource = 45 * 60
-    let client = URLSession(configuration: config, delegate: NoUpdateRedirect(), delegateQueue: nil)
+    return URLSession(configuration: config, delegate: NoUpdateRedirect(), delegateQueue: nil)
+  }
+
+  func check(_ app: UpdateIdentity) async throws -> MacUpdate? {
+    let client = makeSession()
     defer { client.invalidateAndCancel() }
     let root = origin.appending(path: "local/desktop-updates/" + app.channel)
     func get(_ name: String, size: Int? = nil) async throws -> Data {
@@ -63,6 +126,33 @@ struct DesktopSource: Equatable, Sendable {
     try release.verify(package, for: app)
     return MacUpdate(release: release, archive: package)
   }
+
+  func checkGitHubRelease(force: Bool) async throws -> GitHubReleaseInfo? {
+    let client = makeSession()
+    defer { client.invalidateAndCancel() }
+    var components = URLComponents(
+      url: origin.appending(path: "local/update-info"), resolvingAgainstBaseURL: false)
+    if force {
+      components?.queryItems = [URLQueryItem(name: "force", value: "1")]
+    }
+    guard let url = components?.url else { return nil }
+    var request = URLRequest(url: url)
+    request.setValue(origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")), forHTTPHeaderField: "Origin")
+    request.setValue(cookie, forHTTPHeaderField: "Cookie")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    let (body, res) = try await client.bytes(for: request)
+    guard let response = res as? HTTPURLResponse else { throw DesktopIssue.network }
+    if response.statusCode == 401 { throw DesktopIssue.signIn }
+    guard response.statusCode == 200 else { return nil }
+    var data = Data()
+    for try await byte in body {
+      guard data.count < 32_768 else { return nil }
+      data.append(byte)
+    }
+    let payload = try JSONDecoder().decode(UpdateInfoPayload.self, from: data)
+    guard let gh = payload.github, gh.safeReleasePageURL != nil else { return nil }
+    return gh
+  }
 }
 
 func updateTitle(_ zh: String, _ en: String, _ ja: String) -> String {
@@ -75,18 +165,23 @@ final class DesktopUpdates: NSObject, ObservableObject {
   static let autoTitle = updateTitle("自动更新", "Automatic Updates", "自動アップデート")
   static let manualTitle = updateTitle("检查更新…", "Check for Updates…", "アップデートを確認…")
   let app = UpdateIdentity()
+  let currentVersion: String =
+    (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.0"
   var source: @MainActor () async -> DesktopSource? = { nil }
   private let defaults = UserDefaults.standard
   private var task: Task<Void, Never>?
   private var pending: MacUpdate?
   private var automaticInstall = true
   private var lastCheck: Date?
+  private let autoIntervalSeconds: TimeInterval = 1800
+  private let dismissedGitHubTagKey = "DismissedGitHubReleaseTag"
   @Published private(set) var enabled = !UserDefaults.standard.bool(forKey: "DisableReaderUpdates")
   @Published private(set) var checking = false
+  @Published private(set) var availableGitHubRelease: GitHubReleaseInfo?
+  @Published private(set) var availableSignedVersion: String?
 
   override init() {
     super.init()
-    guard app != nil else { return }
     let center = NotificationCenter.default
     center.addObserver(
       self, selector: #selector(resume), name: NSApplication.didBecomeActiveNotification,
@@ -113,11 +208,23 @@ final class DesktopUpdates: NSObject, ObservableObject {
     task?.cancel()
     pending = nil
     lastCheck = nil
+    availableSignedVersion = nil
+    availableGitHubRelease = nil
   }
 
   @objc func toggle(_ item: NSMenuItem) {
     setEnabled(!enabled)
     item.state = enabled ? .on : .off
+  }
+
+  @objc func openGitHubDownload() {
+    guard let url = availableGitHubRelease?.safeDownloadURL else { return }
+    NSWorkspace.shared.open(url)
+  }
+
+  func installSignedUpdateNow() {
+    guard pending != nil else { return }
+    NSApp.terminate(nil)
   }
 
   private func message(_ text: String, ready: Bool = false) {
@@ -132,18 +239,39 @@ final class DesktopUpdates: NSObject, ObservableObject {
     if ready && answer == .alertFirstButtonReturn { NSApp.terminate(nil) }
   }
 
+  private func promptGitHubRelease(_ release: GitHubReleaseInfo) {
+    let alert = NSAlert()
+    alert.messageText = updateTitle(
+      "发现新版本 Folo Free \(release.tag)",
+      "Folo Free \(release.tag) is available",
+      "新しいバージョン Folo Free \(release.tag) があります")
+    let fallback = updateTitle(
+      "GitHub 已发布新版本 \(release.tag)（当前版本 \(currentVersion)），可前往下载更新。",
+      "A new release \(release.tag) is available on GitHub (current: \(currentVersion)).",
+      "GitHub で新しいリリース \(release.tag)（現在: \(currentVersion)）が公開されています。")
+    alert.informativeText = release.notes.isEmpty ? fallback : "\(fallback)\n\n\(release.notes)"
+    alert.addButton(withTitle: updateTitle("前往下载", "Download Update", "ダウンロード"))
+    alert.addButton(withTitle: updateTitle("稍后", "Later", "あとで"))
+    if alert.runModal() == .alertFirstButtonReturn, let url = release.safeDownloadURL {
+      NSWorkspace.shared.open(url)
+    }
+  }
+
   @objc func resume() { check(manual: false) }
   @objc func manual() { check(manual: true) }
 
   func check(manual: Bool) {
-    guard let app else { return }
     if manual && checking {
-      message(updateTitle("正在检查或下载更新。", "An update check is in progress.", "アップデートを確認中です。"))
+      message(
+        updateTitle(
+          "正在检查或下载更新。", "An update check is in progress.", "アップデートを確認中です。"))
       return
     }
     guard !checking, manual || enabled else { return }
     if !manual {
-      if let lastCheck, (0..<21600).contains(Date().timeIntervalSince(lastCheck)) { return }
+      if let lastCheck, (0..<autoIntervalSeconds).contains(Date().timeIntervalSince(lastCheck)) {
+        return
+      }
       if pending != nil { return }
     }
     checking = true
@@ -155,33 +283,76 @@ final class DesktopUpdates: NSObject, ObservableObject {
       do {
         guard let client = await source() else { throw DesktopIssue.signIn }
         try Task.checkCancellation()
-        let update = try await client.check(app)
+
+        // 1) Prefer the signed self-hosted direct-update channel when configured.
+        var signedError: Error?
+        if let app {
+          do {
+            if let update = try await client.check(app) {
+              guard await source() == client, !Task.isCancelled, manual || enabled else { return }
+              lastCheck = Date()
+              pending = update
+              automaticInstall = enabled
+              availableSignedVersion = update.release.version
+              availableGitHubRelease = nil
+              if manual {
+                let name = update.release.version
+                let detail =
+                  enabled
+                  ? updateTitle(
+                    "已验证 \(name)，将在退出时安装。", "\(name) is verified and will install on quit.",
+                    "\(name) を確認しました。終了時に更新します。")
+                  : updateTitle(
+                    "已验证 \(name)。退出并更新？", "\(name) is verified. Quit and install?",
+                    "\(name) に更新して終了しますか？")
+                message(detail, ready: true)
+                if !enabled {
+                  pending = nil
+                  availableSignedVersion = nil
+                }
+              }
+              return
+            }
+          } catch DesktopIssue.signIn {
+            throw DesktopIssue.signIn
+          } catch {
+            signedError = error
+          }
+        }
+
+        // 2) Fall back to GitHub Releases proxied through the self-hosted server.
+        let github = try await client.checkGitHubRelease(force: manual)
         guard await source() == client, !Task.isCancelled, manual || enabled else { return }
         lastCheck = Date()
-        pending = update
-        automaticInstall = enabled
-        if let update {
+        pending = nil
+        availableSignedVersion = nil
+
+        if let github, compareNumericVersion(github.version, currentVersion) > 0 {
+          availableGitHubRelease = github
           if manual {
-            let name = update.release.version
-            let detail =
-              enabled
-              ? updateTitle(
-                "已验证 \(name)，将在退出时安装。", "\(name) is verified and will install on quit.",
-                "\(name) を確認しました。終了時に更新します。")
-              : updateTitle(
-                "已验证 \(name)。退出并更新？", "\(name) is verified. Quit and install?",
-                "\(name) に更新して終了しますか？")
-            message(detail, ready: true)
-            if !enabled { pending = nil }
+            promptGitHubRelease(github)
+          } else if defaults.string(forKey: dismissedGitHubTagKey) != github.tag {
+            defaults.set(github.tag, forKey: dismissedGitHubTagKey)
+            promptGitHubRelease(github)
           }
-        } else if manual {
+          return
+        }
+
+        availableGitHubRelease = nil
+        if let signedError, github == nil {
+          throw signedError
+        }
+        if manual {
           message(
-            updateTitle("已是最新版本 ", "You have the latest version ", "最新バージョンです ") + app.version)
+            updateTitle("已是最新版本 ", "You have the latest version ", "最新バージョンです ")
+              + currentVersion)
         }
       } catch {
         guard !Task.isCancelled, manual else { return }
         if case DesktopIssue.signIn = error {
-          message(updateTitle("请先登录阅读器。", "Sign in to the reader first.", "先にログインしてください。"))
+          message(
+            updateTitle(
+              "请先登录阅读器。", "Sign in to the reader first.", "先にログインしてください。"))
         } else {
           message(
             updateTitle(
@@ -205,7 +376,7 @@ final class DesktopUpdates: NSObject, ObservableObject {
   }
 
   func showInstallIssueIfNeeded() {
-    guard defaults.bool(forKey: "ReaderUpdateIssue") else { return }
+    guard app != nil, defaults.bool(forKey: "ReaderUpdateIssue") else { return }
     defaults.removeObject(forKey: "ReaderUpdateIssue")
     message(
       updateTitle(

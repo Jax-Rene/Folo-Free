@@ -23,12 +23,11 @@ struct FoloDesktop: App {
     .defaultSize(width: 1360, height: 860)
     .commands {
       CommandGroup(after: .appInfo) {
-        if updates.app != nil {
-          Button(DesktopUpdates.manualTitle) { updates.manual() }
-          Toggle(
-            DesktopUpdates.autoTitle,
-            isOn: Binding(get: { updates.enabled }, set: { updates.setEnabled($0) }))
-        }
+        Button(DesktopUpdates.manualTitle) { updates.manual() }
+          .disabled(updates.checking)
+        Toggle(
+          DesktopUpdates.autoTitle,
+          isOn: Binding(get: { updates.enabled }, set: { updates.setEnabled($0) }))
       }
 
       CommandMenu("订阅") {
@@ -140,6 +139,7 @@ struct RootView: View {
 
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
   @State private var keyMonitor: Any?
+  @State private var dismissedBannerKey: String?
 
   var body: some View {
     ZStack(alignment: .bottom) {
@@ -182,18 +182,78 @@ struct RootView: View {
         LoginView(store: store)
       }
 
-      if !store.bannerMessage.isEmpty {
-        Text(store.bannerMessage)
-          .font(.subheadline.weight(.medium))
-          .padding(.horizontal, 16)
-          .padding(.vertical, 9)
+      VStack(spacing: 8) {
+        if store.signedIn, let signedVersion = updates.availableSignedVersion,
+          dismissedBannerKey != "signed:\(signedVersion)"
+        {
+          HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+              .foregroundStyle(.orange)
+            Text("已验证新版本 Folo Free \(signedVersion)")
+              .font(.subheadline.weight(.medium))
+            Button("退出并更新") {
+              updates.installSignedUpdateNow()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            Button {
+              dismissedBannerKey = "signed:\(signedVersion)"
+            } label: {
+              Image(systemName: "xmark")
+                .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 8)
           .background(.regularMaterial, in: Capsule())
-          .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-          .padding(.bottom, 18)
+          .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
           .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if store.signedIn, let release = updates.availableGitHubRelease,
+          dismissedBannerKey != "github:\(release.tag)"
+        {
+          HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+              .foregroundStyle(.orange)
+            Text("发现新版本 Folo Free \(release.tag)")
+              .font(.subheadline.weight(.medium))
+            Button("前往下载") {
+              updates.openGitHubDownload()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            Button {
+              dismissedBannerKey = "github:\(release.tag)"
+            } label: {
+              Image(systemName: "xmark")
+                .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 8)
+          .background(.regularMaterial, in: Capsule())
+          .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+
+        if !store.bannerMessage.isEmpty {
+          Text(store.bannerMessage)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(.regularMaterial, in: Capsule())
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
       }
+      .padding(.bottom, 18)
     }
     .animation(.easeInOut(duration: 0.2), value: store.bannerMessage)
+    .animation(.easeInOut(duration: 0.2), value: updates.availableGitHubRelease?.tag)
+    .animation(.easeInOut(duration: 0.2), value: updates.availableSignedVersion)
     .onAppear {
       store.updates = updates
       updates.source = { [weak client = store.client] in client?.updateSource }

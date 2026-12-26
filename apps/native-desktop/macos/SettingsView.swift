@@ -251,13 +251,35 @@ struct AppSettingsView: View {
           .foregroundStyle(.secondary)
       }
 
-      if updates.app != nil {
-        Section("应用更新") {
-          Toggle(
-            DesktopUpdates.autoTitle,
-            isOn: Binding(get: { updates.enabled }, set: { updates.setEnabled($0) }))
-          Button(DesktopUpdates.manualTitle) {
-            updates.manual()
+      Section("应用更新") {
+        LabeledContent("当前版本") {
+          Text("v\(updates.currentVersion)")
+            .foregroundStyle(.secondary)
+        }
+        Toggle(
+          DesktopUpdates.autoTitle,
+          isOn: Binding(get: { updates.enabled }, set: { updates.setEnabled($0) }))
+        Button(updates.checking ? "正在检查更新…" : DesktopUpdates.manualTitle) {
+          updates.manual()
+        }
+        .disabled(updates.checking)
+        if let signed = updates.availableSignedVersion {
+          HStack {
+            Text("已验证新版本 \(signed)，退出时将自动安装")
+              .foregroundStyle(.orange)
+            Spacer()
+            Button("退出并更新") {
+              updates.installSignedUpdateNow()
+            }
+          }
+        } else if let release = updates.availableGitHubRelease {
+          HStack {
+            Text("发现新版本 \(release.tag)")
+              .foregroundStyle(.orange)
+            Spacer()
+            Button("前往下载") {
+              updates.openGitHubDownload()
+            }
           }
         }
       }
