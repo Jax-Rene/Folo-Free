@@ -171,7 +171,13 @@ function render(row) {
         showError(e)
       }
     } finally {
-      if (!target) button.disabled = false
+      if (!target) {
+        button.disabled = false
+        // Re-check row visibility if an in-flight read/save settled while reopen was pending.
+        if (button.isConnected && listRows.get(row.entries.id)?.button === button) {
+          syncListEntry(row.entries.id, {})
+        }
+      }
     }
   }
   return button

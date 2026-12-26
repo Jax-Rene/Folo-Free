@@ -807,6 +807,164 @@ try {
   await expect(page.locator("dialog")).toBeHidden()
   await expect(itemA).not.toHaveClass(/seen/)
   await page.unroute(`${origin}/reads`, lateReadRoute)
+
+  const holdNext = async (url, method, respond) => {
+    const started = defer()
+    const release = defer()
+    let held = false
+    const handler = async (route) => {
+      if (held || route.request().method() !== method) return route.fallback()
+      held = true
+      let fetched
+      if (respond === "fetch") {
+        const res = await route.fetch()
+        fetched = {
+          status: res.status(),
+          contentType: res.headers()["content-type"] || "application/json",
+          body: await res.text(),
+        }
+      }
+      started.resolve()
+      await release.promise
+      if (fetched) return route.fulfill(fetched)
+      if (typeof respond === "function") return respond(route)
+      return route.continue()
+    }
+    await page.route(url, handler)
+    const pathname = new URL(url.replace(/\?\*$/, "")).pathname
+    return {
+      started: started.promise,
+      release: async (status = 200) => {
+        const settled = page.waitForResponse(
+          (res) =>
+            new URL(res.url()).pathname === pathname &&
+            res.request().method() === method &&
+            res.status() === status,
+        )
+        release.resolve()
+        await settled
+        await page.unroute(url, handler)
+        await flushBrowser()
+      },
+    }
+  }
+
+  // 4e) Late save settlement from open #1 must not overwrite a newer unsave on the same article.
+  await expect(itemA).toContainText("已收藏")
+  await expect(itemB).not.toContainText("已收藏")
+  const lateSave = await holdNext(`${origin}/collections`, "POST", "fetch")
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await expect(page.locator("#save")).toHaveAttribute("aria-pressed", "false")
+  await page.locator("#save").click()
+  await lateSave.started
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemB).not.toContainText("已收藏")
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await expect(page.locator("#save")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("#save").click()
+  await expect(page.locator("#save")).toHaveAttribute("aria-pressed", "false")
+  await expect(page.locator("#save")).toHaveText("☆ 收藏")
+  await lateSave.release(200)
+  await expect(page.locator("#save")).toHaveAttribute("aria-pressed", "false")
+  await expect(page.locator("#save")).toHaveText("☆ 收藏")
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemB).not.toContainText("已收藏")
+  await expect(itemA).toContainText("已收藏")
+  await page.locator('[data-filter="saved"]').click()
+  await expect(itemA).toHaveCount(1)
+  await expect(itemB).toHaveCount(0)
+
+  // 4f) Reopen failure hides stale filtered rows without affecting siblings or switched lists.
+  const failJson = (message) => (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ message }),
+    })
+
+  // Unread filter: read settles while reopen is pending, then reopen fails -> hide A, keep B.
+  store.db.prepare("UPDATE articles SET seen = 0").run()
+  await page.locator('[data-filter="unread"]').click()
+  await expect(page.locator("#list .item")).toHaveCount(2)
+  const delayedReadA = await holdNext(`${origin}/reads`, "POST")
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await delayedReadA.started
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemA).toHaveCount(1)
+  const reopenFailA = await holdNext(`${origin}/entries?*`, "GET", failJson("reopen unread boom"))
+  await itemA.click()
+  await reopenFailA.started
+  await expect(itemA).toBeDisabled()
+  await delayedReadA.release(200)
+  await expect(itemA).toHaveCount(1)
+  await expect(itemA).toBeDisabled()
+  await expect(itemA).toHaveClass(/seen/)
+  await reopenFailA.release(500)
+  await expect(itemA).toHaveCount(0)
+  await expect(itemB).toHaveCount(1)
+  await expect(itemB).toBeEnabled()
+  await expect(itemB).not.toHaveClass(/seen/)
+  await expect(page.locator("#status")).toContainText("reopen unread boom")
+
+  // Switching to another list before a pending reopen fails must not affect the new list.
+  const delayedReadB = await holdNext(`${origin}/reads`, "POST")
+  await itemB.click()
+  await expect(page.locator("dialog h1")).toHaveText("Second article")
+  await delayedReadB.started
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  const staleReopenB = await holdNext(
+    `${origin}/entries?*`,
+    "GET",
+    failJson("stale other list boom"),
+  )
+  await itemB.click()
+  await staleReopenB.started
+  await expect(itemB).toBeDisabled()
+  await delayedReadB.release(200)
+  await page.locator('[data-filter="all"]').click()
+  await expect(page.locator("#list .item")).toHaveCount(2)
+  await expect(page.locator("#status")).toHaveText("")
+  await staleReopenB.release(500)
+  await expect(page.locator("#list .item")).toHaveCount(2)
+  await expect(itemA).toBeEnabled()
+  await expect(itemB).toBeEnabled()
+  await expect(page.locator("#status")).toHaveText("")
+
+  // Saved filter: unsave settles while reopen is pending, then reopen fails -> hide A, reload empty.
+  await page.locator('[data-filter="saved"]').click()
+  await expect(page.locator("#list .item")).toHaveCount(1)
+  const delayedUnsaveA = await holdNext(`${origin}/collections`, "DELETE")
+  await itemA.click()
+  await expect(page.locator("dialog h1")).toHaveText("Isolated article")
+  await page.locator("#save").click()
+  await delayedUnsaveA.started
+  await page.locator("#back").click()
+  await expect(page.locator("dialog")).toBeHidden()
+  await expect(itemA).toHaveCount(1)
+  const reopenFailSavedA = await holdNext(
+    `${origin}/entries?*`,
+    "GET",
+    failJson("reopen saved boom"),
+  )
+  await itemA.click()
+  await reopenFailSavedA.started
+  await expect(itemA).toBeDisabled()
+  await delayedUnsaveA.release(200)
+  await expect(itemA).toHaveCount(1)
+  await expect(itemA).toBeDisabled()
+  await expect(itemA).not.toContainText("已收藏")
+  await reopenFailSavedA.release(500)
+  await expect(page.locator("#list .item")).toHaveCount(0)
+  await expect(page.locator("#status")).toHaveText("暂无文章")
+  await page.locator('[data-filter="all"]').click()
+  await expect(page.locator("#list .item")).toHaveCount(2)
   console.log("PASS close/switch list sync and same-article mutation ordering on mobile reader")
 } finally {
   hooks.deregister()

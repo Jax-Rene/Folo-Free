@@ -115,7 +115,7 @@ export function ReaderUpdateSettings() {
           onPress={handleAvailablePress}
         >
           <View className="rounded-full bg-accent px-2.5 py-1">
-            <Text className="text-xs font-medium text-white">
+            <Text className="text-xs font-medium text-black">
               {available.source === "github"
                 ? t("update.reader.github_open")
                 : available.status === "wifi"

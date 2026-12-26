@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
@@ -23,6 +24,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -102,6 +104,7 @@ public final class ReaderActivity extends Activity {
     private static final int COLOR_DARK_ERROR = 0xFFFF8A80;
 
     private FrameLayout root;
+    private LinearLayout webContainer;
     private WebView web;
     private String origin;
     private boolean publicMode;
@@ -112,7 +115,7 @@ public final class ReaderActivity extends Activity {
     private TextView offlineHostHint;
     private String errorTitleText = "暂时无法连接阅读器";
     private String errorDetailText = "";
-    private Button loginSwitchButton;
+    private LinearLayout loginSwitchBar;
     private ScrollView setupView;
     private TextView setupTitle;
     private EditText setupField;
@@ -167,16 +170,17 @@ public final class ReaderActivity extends Activity {
             });
         }
 
+        webContainer = new LinearLayout(this);
+        webContainer.setOrientation(LinearLayout.VERTICAL);
         if (publicMode) {
-            loginSwitchButton = buildLoginSwitchButton();
-            FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP | Gravity.END);
-            switchParams.topMargin = dp(12);
-            switchParams.rightMargin = dp(14);
-            root.addView(loginSwitchButton, switchParams);
+            loginSwitchBar = buildLoginSwitchBar();
+            webContainer.addView(loginSwitchBar, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
+        root.addView(webContainer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
 
         offlineView = buildOfflineView();
         root.addView(offlineView, new FrameLayout.LayoutParams(
@@ -280,9 +284,8 @@ public final class ReaderActivity extends Activity {
         WebView view = new WebView(this);
         view.setBackgroundColor(nightMode ? COLOR_DARK_BG : COLOR_LIGHT_PAPER);
         if (isSetupVisible() || !autoLoad) view.setVisibility(View.INVISIBLE);
-        root.addView(view, 0, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        webContainer.addView(view, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         web = view;
 
         boolean clearedCache = clearCacheOnNextAttach || isPendingCacheClear();
@@ -581,11 +584,27 @@ public final class ReaderActivity extends Activity {
         return scroll;
     }
 
+    private LinearLayout buildLoginSwitchBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(nightMode ? COLOR_DARK_BG : COLOR_LIGHT_SETUP_BG);
+        bar.setPadding(dp(14), dp(6), dp(14), dp(2));
+        bar.setVisibility(View.GONE);
+        bar.addView(buildLoginSwitchButton(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return bar;
+    }
+
     private Button buildLoginSwitchButton() {
         Button button = new Button(this);
         styleButton(button, "更换服务器", pillButtonBackground(), subColor(),
-                13, Typeface.create("sans-serif-medium", Typeface.NORMAL), 36, 14, 6);
-        button.setVisibility(View.GONE);
+                13, Typeface.create("sans-serif-medium", Typeface.NORMAL), 48, 14, 10);
+        button.setMinWidth(dp(48));
+        button.setMinimumWidth(dp(48));
+        button.setMaxLines(2);
+        button.setEllipsize(TextUtils.TruncateAt.END);
         button.setOnClickListener(v -> showSetup(true, false));
         return button;
     }
@@ -930,14 +949,24 @@ public final class ReaderActivity extends Activity {
     }
 
     private void updateLoginSwitchButton(String url) {
-        if (!publicMode || loginSwitchButton == null) return;
+        if (!publicMode || loginSwitchBar == null) return;
         boolean show = web != null
                 && web.getVisibility() == View.VISIBLE
                 && !isOfflineVisible()
                 && !isSetupVisible()
                 && origin != null && !origin.isEmpty()
                 && ServerOrigin.hasPath(origin, url, "/login");
-        loginSwitchButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        int nextVisibility = show ? View.VISIBLE : View.GONE;
+        if (loginSwitchBar.getVisibility() != nextVisibility) {
+            loginSwitchBar.setVisibility(nextVisibility);
+            if (!isSetupVisible()) {
+                applySurfaceColors(false);
+            }
+        }
+    }
+
+    private boolean isLoginSwitchVisible() {
+        return loginSwitchBar != null && loginSwitchBar.getVisibility() == View.VISIBLE;
     }
 
     private boolean isPendingReset() {
@@ -984,11 +1013,12 @@ public final class ReaderActivity extends Activity {
     }
 
     private void applySurfaceColors(boolean setupActive) {
+        boolean warmBg = setupActive || isLoginSwitchVisible();
         int bg;
         if (nightMode) {
             bg = COLOR_DARK_BG;
         } else {
-            bg = setupActive ? COLOR_LIGHT_SETUP_BG : COLOR_LIGHT_PAPER;
+            bg = warmBg ? COLOR_LIGHT_SETUP_BG : COLOR_LIGHT_PAPER;
         }
         if (root != null) root.setBackgroundColor(bg);
         if (setupView != null && setupActive) setupView.setBackgroundColor(bg);
@@ -1033,11 +1063,11 @@ public final class ReaderActivity extends Activity {
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(minHeightDp));
         button.setMinimumHeight(dp(minHeightDp));
-        button.setPadding(dp(padHorizontalDp), dp(padVerticalDp),
-                dp(padHorizontalDp), dp(padVerticalDp));
         button.setStateListAnimator(null);
         button.setElevation(0f);
         button.setBackground(background);
+        button.setPadding(dp(padHorizontalDp), dp(padVerticalDp),
+                dp(padHorizontalDp), dp(padVerticalDp));
     }
 
     private Drawable roundedCardBackground() {
@@ -1092,10 +1122,13 @@ public final class ReaderActivity extends Activity {
     private Drawable pillButtonBackground() {
         GradientDrawable fill = new GradientDrawable();
         fill.setColor(nightMode ? COLOR_DARK_PAPER : COLOR_LIGHT_PAPER);
-        fill.setCornerRadius(dp(18));
+        fill.setCornerRadius(dp(20));
         fill.setStroke(dp(1), nightMode ? COLOR_DARK_LINE : COLOR_LIGHT_LINE);
         int ripple = nightMode ? 0x22FFFFFF : 0x16000000;
-        return new RippleDrawable(ColorStateList.valueOf(ripple), fill, null);
+        // Expand touch target to 48dp while keeping a 40dp visual pill inset vertically.
+        return new InsetDrawable(
+                new RippleDrawable(ColorStateList.valueOf(ripple), fill, null),
+                0, dp(4), 0, dp(4));
     }
 
     private int inkColor() {
@@ -1333,7 +1366,7 @@ public final class ReaderActivity extends Activity {
                 web.clearFormData();
             }
             web.stopLoading();
-            if (root != null) root.removeView(web);
+            if (webContainer != null) webContainer.removeView(web);
             web.destroy();
             web = null;
         }
