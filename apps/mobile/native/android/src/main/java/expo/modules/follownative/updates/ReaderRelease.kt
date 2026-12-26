@@ -84,7 +84,7 @@ internal class ReaderRelease(private val context: Context) {
     require(cookie.matches(Regex("""folo-selfhost\.session_token=[a-f0-9]{64}""")))
     require(mode == "auto" || mode == "manual" || mode == "metered")
     val now = System.currentTimeMillis()
-    if (mode == "auto" && now - prefs.getLong("checked", 0L) in 0 until TimeUnit.HOURS.toMillis(6)) {
+    if (mode == "auto" && now - prefs.getLong("checked", 0L) in 0 until TimeUnit.MINUTES.toMillis(30)) {
       return mapOf("status" to "current")
     }
 

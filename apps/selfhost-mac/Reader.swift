@@ -146,14 +146,12 @@ final class Reader: NSObject, NSApplicationDelegate, NSToolbarDelegate, WKNaviga
     add(
       app, label("关于 Folo Free", "About Folo Free", "Folo Free について"), "",
       #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
-    if updates.app != nil {
-      add(app, DesktopUpdates.manualTitle, "", #selector(DesktopUpdates.manual), updates)
-      let toggle = app.addItem(
-        withTitle: DesktopUpdates.autoTitle, action: #selector(DesktopUpdates.toggle(_:)),
-        keyEquivalent: "")
-      toggle.target = updates
-      toggle.state = updates.enabled ? .on : .off
-    }
+    add(app, DesktopUpdates.manualTitle, "", #selector(DesktopUpdates.manual), updates)
+    let toggle = app.addItem(
+      withTitle: DesktopUpdates.autoTitle, action: #selector(DesktopUpdates.toggle(_:)),
+      keyEquivalent: "")
+    toggle.target = updates
+    toggle.state = updates.enabled ? .on : .off
     app.addItem(.separator())
     add(
       app, label("隐藏 Folo Free", "Hide Folo Free", "Folo Free を隠す"), "h",
