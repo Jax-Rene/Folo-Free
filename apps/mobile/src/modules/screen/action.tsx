@@ -46,11 +46,12 @@ export function HomeLeftAction() {
   }, [navigation, user])
 
   return (
-    <ActionGroup className="ml-2">
+    <ActionGroup className={isSelfhostQA ? undefined : "ml-2"}>
       <Pressable
         testID="home-avatar-trigger"
         accessibilityRole="button"
         accessibilityLabel={user ? t("profile.my_profile") : t("settings.sign_in_cta")}
+        className={isSelfhostQA ? "size-[48px] items-center justify-center" : undefined}
         onPress={handlePress}
       >
         <UserAvatar

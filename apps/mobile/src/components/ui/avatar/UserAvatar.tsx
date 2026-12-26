@@ -9,6 +9,7 @@ import { PowerIcon } from "@/src/icons/power"
 import { User4CuteFiIcon } from "@/src/icons/user_4_cute_fi"
 import { isSelfhostLocalIconPath } from "@/src/lib/image-source"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
+import { getUserAvatarInitialsPresentation } from "@/src/lib/selfhost-legibility"
 import { accentColor } from "@/src/theme/colors"
 
 import { Image } from "../image/Image"
@@ -80,6 +81,7 @@ export const UserAvatar = ({
       </View>
     ) : null
   if (!effectiveImage || hasError) {
+    const initials = name ? getUserAvatarInitialsPresentation(name, size, isSelfhostQA) : null
     return (
       <View
         // Without a fill, as while signed out, this view is flattened away. Android creates it with
@@ -87,7 +89,7 @@ export const UserAvatar = ({
         collapsable={false}
         className={cn(
           "items-center justify-center rounded-full",
-          name && "bg-tertiary-system-fill",
+          initials?.containerClassName,
           className,
         )}
         style={{
@@ -95,17 +97,15 @@ export const UserAvatar = ({
           height: size,
         }}
       >
-        {name ? (
+        {initials ? (
           <Text
             allowFontScaling={false}
-            className="text-center uppercase text-secondary-label"
-            style={{
-              fontSize: size / 3,
-            }}
+            className={cn("text-center uppercase", initials.textClassName)}
+            style={initials.textStyle}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
-            {name.slice(0, 2)}
+            {initials.text}
           </Text>
         ) : (
           <User4CuteFiIcon width={size} height={size} color={color} />

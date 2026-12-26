@@ -442,7 +442,7 @@ onLocalDataOfAnotherAccount(() => {
 })
 
 /**
- * @param TOTPCode - required by the server only when two-factor authentication is enabled
+ * A TOTP code is required only when two-factor authentication is enabled.
  */
 export const deleteUser = async ({ TOTPCode }: { TOTPCode?: string } = {}) => {
   const res = await authClient.deleteUserCustom(TOTPCode ? { TOTPCode } : {})
