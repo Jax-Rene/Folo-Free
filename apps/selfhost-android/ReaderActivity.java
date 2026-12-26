@@ -83,10 +83,10 @@ public final class ReaderActivity extends Activity {
     private static final int COLOR_LIGHT_PAPER = 0xFFFFFFFF;
     private static final int COLOR_LIGHT_INK = 0xFF202126;
     private static final int COLOR_LIGHT_SUB = 0xFF666770;
-    private static final int COLOR_LIGHT_HINT = 0xFF9A9BA3;
+    private static final int COLOR_LIGHT_HINT = 0xFF6E6F78;
     private static final int COLOR_LIGHT_LINE = 0xFFE6E2DD;
     private static final int COLOR_LIGHT_FIELD_LINE = 0xFFD5D1CC;
-    private static final int COLOR_LIGHT_PRIMARY = 0xFFCC4414;
+    private static final int COLOR_LIGHT_PRIMARY = 0xFFBE3E0E;
     private static final int COLOR_LIGHT_ERROR = 0xFFC62828;
 
     // Dark palette matching selfhost/public/app.css dark media query.
@@ -94,10 +94,10 @@ public final class ReaderActivity extends Activity {
     private static final int COLOR_DARK_PAPER = 0xFF1E1E21;
     private static final int COLOR_DARK_INK = 0xFFF1F1F4;
     private static final int COLOR_DARK_SUB = 0xFFACADB7;
-    private static final int COLOR_DARK_HINT = 0xFF7B7C88;
+    private static final int COLOR_DARK_HINT = 0xFF8E8F9C;
     private static final int COLOR_DARK_LINE = 0xFF35353B;
     private static final int COLOR_DARK_FIELD_LINE = 0xFF42424A;
-    private static final int COLOR_DARK_PRIMARY = 0xFFD94B17;
+    private static final int COLOR_DARK_PRIMARY = 0xFFBE3E0E;
     private static final int COLOR_DARK_ACCENT_TEXT = 0xFFFF8C52;
     private static final int COLOR_DARK_ERROR = 0xFFFF8A80;
 
@@ -218,14 +218,14 @@ public final class ReaderActivity extends Activity {
                 if (openSwitchAfterReset) {
                     showSetup(true, false);
                 } else {
-                    attachWebView(null);
+                    attachWebView(null, true);
                     runStartupCompatibilityProbe();
                 }
             });
         } else {
             startupVerified = state != null && state.getBoolean(STATE_STARTUP_VERIFIED);
-            attachWebView(state);
             boolean restoreOffline = state != null && state.getBoolean(STATE_OFFLINE);
+            attachWebView(state, !restoreOffline);
             if (restoreOffline) {
                 showError(state.getString(STATE_ERROR_TITLE), state.getString(STATE_ERROR_DETAIL));
             }
@@ -239,7 +239,7 @@ public final class ReaderActivity extends Activity {
             } else {
                 applySurfaceColors(false);
             }
-            if (publicMode && !startupVerified) {
+            if (publicMode && !startupVerified && !restoreOffline) {
                 runStartupCompatibilityProbe();
             }
         }
@@ -268,7 +268,7 @@ public final class ReaderActivity extends Activity {
         }
     }
 
-    private void attachWebView(Bundle state) {
+    private void attachWebView(Bundle state, boolean autoLoad) {
         if (resetInFlight || isPendingReset() || origin == null || origin.isEmpty()) {
             return;
         }
@@ -279,7 +279,7 @@ public final class ReaderActivity extends Activity {
 
         WebView view = new WebView(this);
         view.setBackgroundColor(nightMode ? COLOR_DARK_BG : COLOR_LIGHT_PAPER);
-        if (isSetupVisible()) view.setVisibility(View.INVISIBLE);
+        if (isSetupVisible() || !autoLoad) view.setVisibility(View.INVISIBLE);
         root.addView(view, 0, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -362,7 +362,9 @@ public final class ReaderActivity extends Activity {
                                                       WebResourceResponse resp) {
                 if (wv != web || !req.isForMainFrame()) return;
                 int status = resp.getStatusCode();
-                if (status >= 500) {
+                if (status == 429) {
+                    showError("请求过于频繁", "请稍后重新连接，无需更换服务器（HTTP 429）");
+                } else if (ServerOrigin.isTransientHttpError(status)) {
                     showError("服务器暂时异常（HTTP " + status + "）", "请稍后重新连接，或检查服务端状态");
                 } else if (status >= 400) {
                     showError("页面无法访问（HTTP " + status + "）",
@@ -401,6 +403,9 @@ public final class ReaderActivity extends Activity {
             }
         });
 
+        if (!autoLoad) {
+            return;
+        }
         if (clearedCache || state == null || !origin.equals(state.getString(STATE_ORIGIN))
                 || view.restoreState(state) == null) {
             view.loadUrl(origin + "/mobile");
@@ -765,7 +770,7 @@ public final class ReaderActivity extends Activity {
         setupReturnToOffline = false;
         if (setupView != null) setupView.setVisibility(View.GONE);
         applySurfaceColors(false);
-        attachWebView(null);
+        attachWebView(null, true);
     }
 
     private void cancelSetup() {
@@ -782,7 +787,7 @@ public final class ReaderActivity extends Activity {
             if (offlineView != null) offlineView.setVisibility(View.VISIBLE);
         } else if (web == null) {
             if (!origin.isEmpty() && !resetInFlight && !isPendingReset()) {
-                attachWebView(null);
+                attachWebView(null, true);
                 if (publicMode && !startupVerified) {
                     runStartupCompatibilityProbe();
                 }
@@ -905,7 +910,9 @@ public final class ReaderActivity extends Activity {
         if (resetInFlight || isPendingReset() || origin == null || origin.isEmpty()) return;
         if (offlineView != null) offlineView.setVisibility(View.GONE);
         hasCommittedPage = false;
-        if (web != null) {
+        if (web == null) {
+            attachWebView(null, true);
+        } else {
             web.setVisibility(View.VISIBLE);
             web.loadUrl(origin + "/mobile");
         }
@@ -1147,6 +1154,7 @@ public final class ReaderActivity extends Activity {
             case INCOMPATIBLE_CONTENT:
                 return "该地址不是兼容的 Folo Free 服务，请检查地址是否正确";
             case SERVER_ERROR:
+                if (result.httpCode == 429) return "请求过于频繁，请稍后重试（HTTP 429）";
                 return "服务器暂时异常（HTTP " + result.httpCode + "），请稍后重试";
             case TLS_ERROR:
                 return "HTTPS 证书校验失败，请检查服务器证书配置";

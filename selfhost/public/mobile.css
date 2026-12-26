@@ -10,7 +10,7 @@
   --sub: #6b6b73;
   --line: #eaeaec;
   --surface: #f7f7f9;
-  --accent: #c94309;
+  --accent: #be3e0e;
   --tint: #fff1e8;
   --accent-line: #f3c8ae;
   background: var(--paper);
@@ -184,7 +184,7 @@ small,
   padding: 10px 20px;
   border-radius: 12px;
   color: #fff;
-  background: #d64a0a;
+  background: #be3e0e;
   margin-top: 22px;
   font-weight: 600;
 }

@@ -202,6 +202,14 @@ public final class ServerOrigin {
     }
 
     /**
+     * Returns true for HTTP status codes representing transient unavailability
+     * (rate limiting or server errors) rather than an incompatible server.
+     */
+    public static boolean isTransientHttpError(int statusCode) {
+        return statusCode == 429 || statusCode >= 500;
+    }
+
+    /**
      * Performs a bounded off-main HTTPS GET /login check without credentials or redirects.
      */
     public static ProbeResult probeLogin(String canonicalOrigin) {
@@ -251,11 +259,11 @@ public final class ServerOrigin {
         if (code >= 300 && code < 400) {
             return new ProbeResult(ProbeStatus.INCOMPATIBLE_REDIRECT, code);
         }
+        if (isTransientHttpError(code)) {
+            return new ProbeResult(ProbeStatus.SERVER_ERROR, code);
+        }
         if (code >= 400 && code < 500) {
             return new ProbeResult(ProbeStatus.INCOMPATIBLE_HTTP, code);
-        }
-        if (code >= 500) {
-            return new ProbeResult(ProbeStatus.SERVER_ERROR, code);
         }
         if (code != HttpURLConnection.HTTP_OK) {
             return new ProbeResult(ProbeStatus.INCOMPATIBLE_HTTP, code);
