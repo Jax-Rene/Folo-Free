@@ -131,16 +131,12 @@ for (const nativeReader of [false, true]) {
     const writer = qaCookie ?? (await signinWeb())
     const reader = await signinWeb()
     assert.notEqual(writer, reader)
-    const request = (
-      cookie: string,
-      path: string,
-      method = "GET",
-      body?: Record<string, unknown>,
-    ) =>
+    const request = (cookie: string, path: string, method = "GET", body?: unknown) =>
       fetch(base + path, {
         method,
         headers: { ...headers, cookie, ...(cookie === qaCookie ? qa : { origin: base }) },
-        body: body ? JSON.stringify(body) : undefined,
+        body:
+          body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
       })
     const update = "/local/android-update"
     const download = `${update}.apk`
@@ -273,6 +269,120 @@ for (const nativeReader of [false, true]) {
     assert.equal(mark.status, 200)
     assert.deepEqual(await unread(), [])
     assert.equal((await (await request(reader, `/entries?id=${id}`)).json()).data.read, true)
+
+    // Verify collection add/remove for the mobile SDK contract, validation, and shared state.
+    const collectionPath = `/collections?entryId=${encodeURIComponent(id)}`
+    const missingId = "999999"
+    for (const [path, method, body] of [
+      [collectionPath, "GET", undefined],
+      ["/collections", "POST", { entryId: id, view: 0 }],
+      ["/collections", "DELETE", { entryId: id }],
+    ] as const) {
+      assert.equal(
+        (
+          await fetch(base + path, {
+            method,
+            headers: { ...headers, ...qa },
+            body: body ? JSON.stringify(body) : undefined,
+          })
+        ).status,
+        nativeReader ? 401 : 403,
+      )
+      assert.equal(
+        (
+          await fetch(base + path, {
+            method,
+            headers: { ...headers, ...qa, cookie: reader },
+            body: body ? JSON.stringify(body) : undefined,
+          })
+        ).status,
+        nativeReader ? 401 : 403,
+      )
+      for (const badHeaders of [
+        { ...qa, origin: base },
+        { ...qa, referer: `${base}/` },
+        { ...qa, "sec-fetch-site": "same-origin" },
+        { ...qa, "expo-origin": "folo://" },
+      ]) {
+        assert.equal(
+          (
+            await fetch(base + path, {
+              method,
+              headers: { ...headers, ...badHeaders, cookie: writer },
+              body: body ? JSON.stringify(body) : undefined,
+            })
+          ).status,
+          403,
+        )
+      }
+    }
+
+    assert.equal((await request(writer, "/collections")).status, 400)
+    assert.equal((await request(writer, "/collections?entryId=abc")).status, 400)
+    assert.equal((await request(writer, "/collections?entryId=0")).status, 400)
+    assert.equal((await request(writer, `/collections?entryId=${missingId}`)).status, 404)
+    for (const method of ["POST", "DELETE"] as const) {
+      assert.equal((await request(writer, "/collections", method, {})).status, 400)
+      assert.equal((await request(writer, "/collections", method, null)).status, 400)
+      assert.equal((await request(writer, "/collections", method, [])).status, 400)
+      assert.equal((await request(writer, "/collections", method, "{bad")).status, 400)
+      for (const invalidEntryId of ["", "  ", "0", "-1", "abc", "1.5", null, Number(id), [id]]) {
+        assert.equal(
+          (await request(writer, "/collections", method, { entryId: invalidEntryId })).status,
+          400,
+        )
+      }
+      assert.equal(
+        (await request(writer, "/collections", method, { entryId: missingId, view: 0 })).status,
+        404,
+      )
+    }
+
+    const starredBy = async (cookie: string) =>
+      (await (await request(cookie, collectionPath)).json()).data as boolean
+    const collectedIdsBy = async (cookie: string) =>
+      (
+        (await (await request(cookie, "/entries", "POST", { isCollection: true })).json())
+          .data as Array<{ entries: { id: string } }>
+      ).map((item) => item.entries.id)
+    assert.equal(await starredBy(writer), false)
+    assert.equal(await starredBy(reader), false)
+    assert.deepEqual(await collectedIdsBy(writer), [])
+    assert.deepEqual(await collectedIdsBy(reader), [])
+
+    const star = await request(writer, "/collections", "POST", { entryId: id, view: 0 })
+    assert.equal(star.status, 200)
+    assert.deepEqual(await star.json(), { code: 0, success: true })
+    if (nativeReader) assert.equal(star.headers.get("x-folo-native"), "android-reader-v1")
+    assert.equal(await starredBy(writer), true)
+    assert.equal(await starredBy(reader), true)
+    assert.deepEqual(await collectedIdsBy(writer), [id])
+    assert.deepEqual(await collectedIdsBy(reader), [id])
+    for (const session of [writer, reader]) {
+      const entry = (await (await request(session, `/entries?id=${id}`)).json()).data
+      assert.equal(typeof entry.collections?.createdAt, "string")
+    }
+
+    const unstar = await request(writer, "/collections", "DELETE", { entryId: id })
+    assert.equal(unstar.status, 200)
+    assert.deepEqual(await unstar.json(), { code: 0, success: true })
+    assert.equal(await starredBy(writer), false)
+    assert.equal(await starredBy(reader), false)
+    assert.deepEqual(await collectedIdsBy(writer), [])
+    assert.deepEqual(await collectedIdsBy(reader), [])
+    for (const session of [writer, reader]) {
+      const entry = (await (await request(session, `/entries?id=${id}`)).json()).data
+      assert.equal(entry.collections, undefined)
+    }
+
+    // Also support query-based DELETE /collections?entryId=... without a JSON body.
+    assert.equal(
+      (await request(writer, "/collections", "POST", { entryId: id, view: 0 })).status,
+      200,
+    )
+    assert.equal((await request(writer, collectionPath, "DELETE")).status, 200)
+    assert.equal(await starredBy(reader), false)
+
     if (nativeReader) {
       // Starring and unstarring synchronize with the shared database.
       assert.equal((await request(writer, "/collections", "POST", { entryId: id })).status, 200)
@@ -326,16 +436,111 @@ for (const nativeReader of [false, true]) {
         (await fetch(`${base}/entries?id=${id}`, { headers: { cookie: reader, ...qa } })).status,
         401,
       )
+      // Native session cookies must not authorize web collection writes or bypass Origin checks.
       assert.equal(
-        (await request(writer, "/subscriptions", "DELETE", { feedIdList: ["1"] })).status,
-        404,
+        (
+          await fetch(`${base}/collections`, {
+            method: "POST",
+            headers: { ...headers, cookie: writer, origin: base },
+            body: JSON.stringify({ entryId: id, view: 0 }),
+          })
+        ).status,
+        401,
       )
+      assert.equal(
+        (
+          await fetch(`${base}/collections`, {
+            method: "POST",
+            headers: { ...headers, cookie: writer },
+            body: JSON.stringify({ entryId: id, view: 0 }),
+          })
+        ).status,
+        403,
+      )
+      // Unrelated write routes must remain rejected for the native reader profile.
+      for (const [path, method, body] of [
+        ["/subscriptions", "POST", { url }],
+        ["/subscriptions", "PATCH", { feedId: "1", title: "Blocked" }],
+        ["/subscriptions", "DELETE", { feedIdList: ["1"] }],
+        ["/settings/general", "PATCH", { language: "en" }],
+        ["/local/refresh", "POST", {}],
+        ["/subscriptions/import", "POST", {}],
+        ["/collections", "PUT", { entryId: id }],
+      ] as const) {
+        assert.equal((await request(writer, path, method, body)).status, 404)
+      }
       const end = await request(writer, "/better-auth/sign-out", "POST")
       assert.equal(end.status, 200)
       assert.equal(end.headers.get("clear-site-data"), null)
       assert.match(end.headers.get("set-cookie") || "", /Max-Age=0/)
       assert.equal((await request(writer, "/better-auth/get-session")).status, 401)
+      assert.equal((await request(writer, collectionPath)).status, 401)
+      assert.equal(
+        (await request(writer, "/collections", "POST", { entryId: id, view: 0 })).status,
+        401,
+      )
+      assert.equal((await request(writer, "/collections", "DELETE", { entryId: id })).status, 401)
       assert.equal((await request(reader, "/better-auth/get-session")).status, 200)
+      assert.equal((await request(reader, collectionPath)).status, 200)
     }
   })
 }
+
+test("rejects non-string, absent, and malformed credentials on native sign-in", async (t) => {
+  const numericPassword = "123456789012"
+  const store = new Store(":memory:", async (target) => ({
+    url: target,
+    bytes: Buffer.from(rss),
+    type: "text/xml",
+  }))
+  const app = createServer({ key: readFileSync(key), cert: readFileSync(cert) })
+  await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    app.closeAllConnections()
+    app.close()
+    store.db.close()
+  })
+  const addr = app.address()
+  assert(addr && typeof addr === "object")
+  const base = `https://127.0.0.1:${addr.port}`
+  const readerApp = createApp(store, {
+    password: numericPassword,
+    email,
+    nativeReader: true,
+    origin: base,
+  })
+  app.on("request", (req, res) => readerApp.emit("request", req, res))
+
+  const qa = {
+    "content-type": "application/json",
+    "x-folo-native": "android-reader-v1",
+    "expo-origin": "folo-selfhost-qa://",
+  }
+  const postRaw = (body: string) =>
+    fetch(`${base}/better-auth/sign-in/email`, { method: "POST", headers: qa, body })
+
+  // Non-string passwords that String() would coerce to the configured secret must fail with 401.
+  for (const body of [
+    JSON.stringify({ password: Number(numericPassword) }),
+    JSON.stringify({ password: [numericPassword] }),
+    JSON.stringify({}),
+    JSON.stringify({ password: null }),
+    JSON.stringify({ password: numericPassword, email: [email] }),
+  ]) {
+    const res = await postRaw(body)
+    assert.equal(res.status, 401)
+    assert.equal(res.headers.get("set-cookie"), null)
+  }
+
+  // A valid string password succeeds and clears the per-IP failure counter.
+  const okRes = await postRaw(JSON.stringify({ password: numericPassword, email }))
+  assert.equal(okRes.status, 200)
+  assert.match(okRes.headers.get("set-cookie") || "", /^folo-selfhost\.session_token=[0-9a-f]{64};/)
+
+  // Non-object and malformed JSON payloads fail cleanly with 400 and never issue cookies.
+  for (const body of ["null", "[]", JSON.stringify(numericPassword), "{bad", ""]) {
+    const res = await postRaw(body)
+    assert.equal(res.status, 400)
+    assert.equal(res.headers.get("set-cookie"), null)
+  }
+})

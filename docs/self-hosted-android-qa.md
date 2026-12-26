@@ -1,7 +1,7 @@
 # Folo 原生 Android 自托管 QA
 
 本配置保留 React Native / Expo 阅读界面，用内置 HTML 渲染资源显示正文。
-0.6.8 沿用自 0.6.5 起的包名 `dev.jaxrene.folo.selfhost.reader`，显示名为 Folo Free，可与 0.6.4 QA 版并存。
+0.6.15 沿用自 0.6.5 起的包名 `dev.jaxrene.folo.selfhost.reader`，显示名为 Folo Free，可与 0.6.4 QA 版并存。
 0.6.6 及之前的版本需要手动覆盖安装一次，保留原来的签名。CI 使用一次性签名，不能覆盖不同签名的安装包。
 现有独立网页客户端及上游应用的包名均不同。QA 验证登录、订阅和文章读取、
 文章 AI 摘要、双语阅读、更新检查、读状态同步与退出。推送、分享、其他 AI 功能、媒体和订阅编辑不在此次验收范围内。

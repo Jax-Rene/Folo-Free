@@ -2,84 +2,233 @@ import "./global.css"
 
 import { registerRootComponent, reloadAppAsync } from "expo"
 import { getLocales } from "expo-localization"
-import { useCallback, useEffect, useState } from "react"
-import { ActivityIndicator, Button, Text, TextInput, View } from "react-native"
-import { useCurrentColorsVariants } from "react-native-uikit-colors"
+import { vars } from "nativewind"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { ViewStyle } from "react-native"
+import {
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native"
+import { useColor, useColorsVariants, useCurrentColorsVariants } from "react-native-uikit-colors"
 
+import { Logo } from "./components/ui/logo"
 import { configureQAOrigin } from "./lib/selfhost-config"
 import { parseQAOrigin } from "./lib/selfhost-origin"
-import { probeQAOrigin } from "./lib/selfhost-qa"
+import type { QAOriginProbeError } from "./lib/selfhost-qa"
+import { checkQAOrigin } from "./lib/selfhost-qa"
+import { getUIKitAlphaVariables } from "./lib/uikit-colors"
 
-const labels = {
-  en: [
-    "Enter the HTTPS address of your reader.",
-    "Continue",
-    "Couldn’t connect to the reader. Check your connection and try again.",
-    "Retry",
-  ],
-  zh: ["输入阅读器的 HTTPS 地址。", "继续", "无法连接阅读器，请检查网络后重试。", "重试"],
-  ja: [
-    "リーダーの HTTPS アドレスを入力してください。",
-    "続ける",
-    "接続できません。ネットワークを確認して再度お試しください。",
-    "再試行",
-  ],
-} as const
+type SetupCopy = {
+  subtitle: string
+  inputLabel: string
+  example: string
+  submit: string
+  retry: string
+  checking: string
+  errors: Record<QAOriginProbeError, string>
+}
+
+const labels: Record<"en" | "zh" | "ja", SetupCopy> = {
+  en: {
+    subtitle: "Enter the HTTPS address of your reader.",
+    inputLabel: "Reader HTTPS address",
+    example: "Example: https://reader.example.com",
+    submit: "Continue",
+    retry: "Retry",
+    checking: "Checking reader address",
+    errors: {
+      invalid: "Use https:// and the server name only. Remove paths, queries and credentials.",
+      incompatible: "No compatible Folo reader service was found at this address.",
+      network: "Couldn’t connect to the reader. Check your network and try again.",
+    },
+  },
+  zh: {
+    subtitle: "输入阅读器的 HTTPS 地址。",
+    inputLabel: "阅读器 HTTPS 地址",
+    example: "示例：https://reader.example.com",
+    submit: "继续",
+    retry: "重试",
+    checking: "正在检查阅读器地址",
+    errors: {
+      invalid: "请使用 https:// 开头的站点地址，去掉路径、参数和账号密码。",
+      incompatible: "该地址未提供兼容的 Folo 原生阅读器服务，请确认服务端已启用并更新。",
+      network: "无法连接阅读器，请检查网络后重试。",
+    },
+  },
+  ja: {
+    subtitle: "リーダーの HTTPS アドレスを入力してください。",
+    inputLabel: "リーダーの HTTPS アドレス",
+    example: "例: https://reader.example.com",
+    submit: "続ける",
+    retry: "再試行",
+    checking: "リーダーのアドレスを確認中",
+    errors: {
+      invalid: "https:// で始まるサーバー名のみを入力してください。",
+      incompatible:
+        "このアドレスでは互換性のある Folo ネイティブリーダーサービスが見つかりませんでした。",
+      network: "リーダーに接続できませんでした。ネットワークを確認して再度お試しください。",
+    },
+  },
+}
+
 const language = getLocales()[0]?.languageCode
-const [hint, submit, error, retry] =
-  labels[language === "zh" || language === "ja" ? language : "en"]
+const copy = labels[language === "zh" || language === "ja" ? language : "en"]
 const preset = parseQAOrigin(process.env.EXPO_PUBLIC_READER_ORIGIN || "")
+const presetHost = preset ? new URL(preset).host : null
+const scrollContentStyle: ViewStyle = { flexGrow: 1, justifyContent: "center" }
 
 function Setup() {
   const colors = useCurrentColorsVariants()
+  const palette = useColorsVariants()
+  const alphaColors = useMemo(() => vars(getUIKitAlphaVariables(palette)), [palette])
+  const placeholderColor = useColor("secondaryLabel")
   const [input, setInput] = useState(preset || "")
   const [checking, setChecking] = useState(!!preset)
-  const [failed, setFailed] = useState(false)
+  const [errorReason, setErrorReason] = useState<QAOriginProbeError | null>(null)
+  const inFlightRef = useRef(false)
+  const presetStartedRef = useRef(false)
+
   const save = useCallback(async () => {
+    const target = preset || input
+    if (inFlightRef.current) return
+    if (!preset && !target.trim()) return
+
+    inFlightRef.current = true
     setChecking(true)
-    setFailed(false)
+    setErrorReason(null)
+    Keyboard.dismiss()
+
+    let reloading = false
     try {
-      if ((await probeQAOrigin(input)) && configureQAOrigin(input)) {
+      const result = await checkQAOrigin(target)
+      if (result.ok && configureQAOrigin(result.origin)) {
+        reloading = true
         await reloadAppAsync("QA server configured")
         return
       }
+      setErrorReason(result.ok ? "incompatible" : result.error)
     } catch {
       // Never fall back to the upstream API.
+      reloading = false
+      setErrorReason("network")
+    } finally {
+      if (!reloading) {
+        inFlightRef.current = false
+        setChecking(false)
+      }
     }
-    setChecking(false)
-    setFailed(true)
   }, [input])
 
+  const handleChangeText = useCallback((value: string) => {
+    setInput(value)
+    setErrorReason(null)
+  }, [])
+
   useEffect(() => {
-    if (preset) void save()
+    if (preset && !presetStartedRef.current) {
+      presetStartedRef.current = true
+      void save()
+    }
   }, [save])
 
+  const isEmptyManual = !preset && !input.trim()
+  const buttonDisabled = checking || isEmptyManual
+  const useDisabledSurface = !checking && isEmptyManual
+  const buttonTitle = errorReason && errorReason !== "invalid" ? copy.retry : copy.submit
+
+  // The setup screen precedes the reader’s font settings and database providers.
   return (
-    <View style={colors} className="flex-1 justify-center gap-5 bg-system-background px-6">
-      <Text className="text-center text-[28px] font-semibold text-label">Folo Free</Text>
-      {!preset && (
-        <>
-          <Text className="text-secondary-label">{hint}</Text>
-          <TextInput
-            testID="qa-origin"
-            className="rounded-xl bg-secondary-system-background p-4 text-label"
-            editable={!checking}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="https://"
-            value={input}
-            onChangeText={setInput}
-            onSubmitEditing={save}
-          />
-        </>
-      )}
-      {failed && <Text className="text-center text-red">{error}</Text>}
-      {checking ? (
-        <ActivityIndicator />
-      ) : (
-        <Button testID="qa-continue" title={failed ? retry : submit} onPress={save} />
-      )}
+    <View style={[colors, alphaColors]} className="flex-1 bg-system-background">
+      <KeyboardAvoidingView behavior="padding" className="flex-1">
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={scrollContentStyle}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+        >
+          <View className="w-full max-w-[480px] gap-6 self-center px-6 py-12">
+            <View className="items-center gap-2">
+              <Logo width={64} height={64} />
+              <Text
+                accessibilityRole="header"
+                className="mt-2 text-[30px] font-semibold leading-[36px] text-label"
+              >
+                Folo Free
+              </Text>
+              <Text className="text-center text-[16px] leading-[23px] text-secondary-label">
+                {presetHost || copy.subtitle}
+              </Text>
+            </View>
+            <View className="gap-4">
+              {!preset && (
+                <View className="gap-2">
+                  <View
+                    className={`min-h-[52px] flex-row items-center rounded-2xl border bg-secondary-system-background px-4 ${errorReason ? "border-red" : "border-transparent"}`}
+                  >
+                    <TextInput
+                      testID="qa-origin"
+                      className="flex-1 py-3 text-[16px] text-label"
+                      placeholderTextColor={placeholderColor}
+                      accessibilityLabel={copy.inputLabel}
+                      accessibilityHint={copy.example}
+                      editable={!checking}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      spellCheck={false}
+                      autoComplete="off"
+                      textContentType="none"
+                      importantForAutofill="no"
+                      keyboardType="url"
+                      returnKeyType="go"
+                      placeholder="https://reader.example.com"
+                      value={input}
+                      onChangeText={handleChangeText}
+                      onSubmitEditing={save}
+                    />
+                  </View>
+                </View>
+              )}
+              {errorReason && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className="px-1 text-[14px] leading-[20px] text-red"
+                >
+                  {copy.errors[errorReason]}
+                </Text>
+              )}
+              <Pressable
+                testID="qa-continue"
+                accessibilityRole="button"
+                accessibilityLabel={checking ? copy.checking : buttonTitle}
+                accessibilityState={{ disabled: buttonDisabled, busy: checking }}
+                disabled={buttonDisabled}
+                onPress={save}
+                className={`min-h-[50px] flex-row items-center justify-center rounded-2xl px-4 py-3 active:opacity-80 ${useDisabledSurface ? "bg-secondary-system-background" : "bg-accent"}`}
+              >
+                {checking ? (
+                  <ActivityIndicator color="#171717" />
+                ) : (
+                  <Text
+                    className={
+                      useDisabledSurface
+                        ? "text-center text-[18px] font-semibold text-secondary-label"
+                        : "text-center text-[18px] font-semibold text-black"
+                    }
+                  >
+                    {buttonTitle}
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   )
 }

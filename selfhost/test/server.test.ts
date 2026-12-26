@@ -23,9 +23,9 @@ const source = async (url: string) => ({
   type: "text/xml",
   bytes: Buffer.from(url.endsWith("atom") ? atom : rss()),
 })
-async function start(t: TestContext, file = ":memory:") {
+async function start(t: TestContext, file = ":memory:", secret = password) {
   const store = new Store(file, source)
-  const app = createApp(store, { password })
+  const app = createApp(store, { password: secret })
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r))
   const addr = app.address()
   assert(addr && typeof addr === "object")
@@ -50,7 +50,7 @@ async function start(t: TestContext, file = ":memory:") {
       redirect: "manual",
     })
   const login = async () => {
-    const res = await call("/better-auth/sign-in/email", "POST", { password })
+    const res = await call("/better-auth/sign-in/email", "POST", { password: secret })
     assert.equal(res.status, 200)
     const header = res.headers.get("set-cookie")!
     assert.match(header, /HttpOnly; SameSite=Lax/)
@@ -584,11 +584,7 @@ test("incremental translateRange merges shared block cache and avoids duplicate 
   const id = store.list({})[0].entries.id
   store.db
     .prepare("UPDATE articles SET title=?, content=? WHERE id=?")
-    .run(
-      "Title",
-      "<p>One</p><p>Two</p><p>Three</p><p>Four</p>",
-      id,
-    )
+    .run("Title", "<p>One</p><p>Two</p><p>Three</p><p>Four</p>", id)
 
   let calls = 0
   const run = createAI(store, "test-key", "deepseek-flash", async (_url, options) => {
@@ -629,4 +625,121 @@ test("incremental translateRange merges shared block cache and avoids duplicate 
   const full = await run(id, "translation", "zh-CN")
   assert.equal(full.cached, true)
   assert.equal(calls, 2)
+})
+
+test("rejects non-string, object-coercing, and malformed sign-in payloads without issuing cookies", async (t) => {
+  const objectPassword = "[object Object]"
+  const { call } = await start(t, ":memory:", objectPassword)
+  for (const payload of [
+    { password: {} },
+    { password: [objectPassword] },
+    { password: null },
+    { password: true },
+    {},
+    { password: objectPassword, email: null },
+  ]) {
+    const res = await call("/better-auth/sign-in/email", "POST", payload)
+    assert.equal(res.status, 401)
+    assert.equal(res.headers.get("set-cookie"), null)
+  }
+
+  // Valid string password succeeds and resets the failure counter.
+  const okRes = await call("/better-auth/sign-in/email", "POST", { password: objectPassword })
+  assert.equal(okRes.status, 200)
+  assert.match(okRes.headers.get("set-cookie") || "", /^ff_session=[0-9a-f]{64};/)
+
+  // Non-object and malformed JSON payloads fail with 400 and still count toward rate limiting.
+  for (const rawBody of ["null", "[]", "123", JSON.stringify(objectPassword), "{bad", ""]) {
+    const res = await call("/better-auth/sign-in/email", "POST", rawBody)
+    assert.equal(res.status, 400)
+    assert.equal(res.headers.get("set-cookie"), null)
+  }
+  for (let i = 0; i < 2; i++) {
+    const res = await call("/better-auth/sign-in/email", "POST", {})
+    assert.equal(res.status, 401)
+    assert.equal(res.headers.get("set-cookie"), null)
+  }
+  assert.equal(
+    (await call("/better-auth/sign-in/email", "POST", { password: objectPassword })).status,
+    429,
+  )
+
+  const numericPassword = "123456789012"
+  const numeric = await start(t, ":memory:", numericPassword)
+  const numericAttempt = await numeric.call("/better-auth/sign-in/email", "POST", {
+    password: Number(numericPassword),
+  })
+  assert.equal(numericAttempt.status, 401)
+  assert.equal(numericAttempt.headers.get("set-cookie"), null)
+  assert.equal(
+    (await numeric.call("/better-auth/sign-in/email", "POST", { password: numericPassword }))
+      .status,
+    200,
+  )
+})
+
+test("rejects missing, invalid, and nonexistent entry IDs on collection endpoints", async (t) => {
+  const { store, call, login } = await start(t)
+  await login()
+  await store.subscribe(feed)
+  const id = store.list({})[0].entries.id
+
+  assert.equal((await call("/collections")).status, 400)
+  assert.equal((await call("/collections?entryId=abc")).status, 400)
+  assert.equal((await call("/collections?entryId=999999")).status, 404)
+
+  for (const method of ["POST", "DELETE"] as const) {
+    assert.equal((await call("/collections", method, {})).status, 400)
+    assert.equal((await call("/collections", method, null)).status, 400)
+    assert.equal((await call("/collections", method, [])).status, 400)
+    assert.equal((await call("/collections", method, "{bad")).status, 400)
+    for (const invalidEntryId of ["", "0", "-1", "abc", null, Number(id), [id]]) {
+      assert.equal((await call("/collections", method, { entryId: invalidEntryId })).status, 400)
+    }
+    assert.equal((await call("/collections", method, { entryId: "999999" })).status, 404)
+  }
+
+  assert.equal((await call("/collections", "POST", { entryId: id })).status, 200)
+  assert.equal((await (await call(`/collections?entryId=${id}`)).json()).data, true)
+  assert.equal((await call("/collections", "DELETE", { entryId: id })).status, 200)
+  assert.equal((await (await call(`/collections?entryId=${id}`)).json()).data, false)
+  // Unstarring an existing unstarred entry stays idempotent without falsely succeeding on missing IDs.
+  assert.equal((await call("/collections", "DELETE", { entryId: id })).status, 200)
+})
+
+test("settings PATCH preserves other clients’ preferences and accepts explicit resets", async (t) => {
+  const { call, login } = await start(t)
+  const path = "/settings/general"
+  const patch = async (body: unknown) => (await call(path, "PATCH", body)).status
+  const readSettings = async () => (await (await call("/settings")).json()).settings
+  assert.equal(await patch({ language: "zh-CN" }), 401)
+  await login()
+  const first = { language: "zh-CN", unread: true, note: "keep", pinned: [1], nested: { a: 1 } }
+  assert.equal(await patch(first), 200)
+  assert.equal((await call("/settings/appearance", "PATCH", { size: 18 })).status, 200)
+  const edits = { unread: false, note: null, pinned: [], nested: { b: 2 } }
+  assert.equal(await patch(edits), 200)
+  assert.equal(await patch({}), 200)
+  const expectedSettings = { general: { ...first, ...edits }, appearance: { size: 18 } }
+  assert.deepEqual(await readSettings(), expectedSettings)
+
+  // Invalid payloads and prototype-sensitive keys fail with 400 and leave persisted settings untouched.
+  for (const invalidBody of [
+    undefined,
+    "",
+    "   ",
+    null,
+    [],
+    123,
+    true,
+    JSON.stringify("plain-string"),
+    "{bad",
+    '{"__proto__":{"polluted":true},"language":"ja"}',
+    '{"constructor":{"polluted":true}}',
+    '{"prototype":{"polluted":true}}',
+  ]) {
+    assert.equal((await call("/settings/general", "PATCH", invalidBody)).status, 400)
+  }
+  assert.equal(Object.hasOwn(Object.prototype, "polluted"), false)
+  assert.deepEqual(await readSettings(), expectedSettings)
 })
