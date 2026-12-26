@@ -15,6 +15,28 @@ PLIST = "Folo Free.app/Contents/Info.plist"
 MAX_PLIST_BYTES = 1024 * 1024
 
 
+class AaptError(subprocess.CalledProcessError):
+    """Sanitized aapt failure that omits local paths and raw tool output."""
+
+    def __init__(self, returncode, summary=""):
+        super().__init__(returncode, "aapt")
+        self.summary = summary
+
+    def __str__(self):
+        base = f"aapt exited with status {self.returncode}"
+        return f"{base}: {self.summary}" if self.summary else base
+
+
+def summarize_aapt_error(output):
+    """Only report known diagnostics. Never echo arbitrary tool output or paths."""
+    text = str(output or "").lower()
+    for reason in ("dump failed", "error opening archive", "invalid apk", "no androidmanifest.xml",
+                   "permission denied", "not a valid zip", "no such file or directory"):
+        if reason in text:
+            return reason
+    return "could not read APK metadata"
+
+
 def check_artifact(platform, identity, expected_id, version, expected_version, build):
     if identity != expected_id:
         raise ValueError(f"{platform}: expected identifier {expected_id}, got {identity!r}")
@@ -33,7 +55,12 @@ def read_info(archive):
         if (stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
                 or not 0 < entry.file_size <= MAX_PLIST_BYTES):
             raise ValueError("Invalid macOS Info.plist entry")
-        info = plistlib.loads(bundle.read(entry))
+        # Bound decompression even if zip metadata underreports file_size.
+        with bundle.open(entry) as stream:
+            data = stream.read(MAX_PLIST_BYTES + 1)
+        if not 0 < len(data) <= MAX_PLIST_BYTES:
+            raise ValueError("Invalid macOS Info.plist size")
+        info = plistlib.loads(data)
         if not isinstance(info, dict):
             raise ValueError("Invalid macOS Info.plist contents")
         return info
@@ -42,8 +69,16 @@ def read_info(archive):
 def read_package(apk):
     home = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Library/Android/sdk")
     aapt = home / "build-tools/36.0.0/aapt"
-    result = subprocess.run([aapt, "dump", "badging", apk], check=True,
-                            capture_output=True, text=True, timeout=30)
+    try:
+        result = subprocess.run([aapt, "dump", "badging", apk], check=True,
+                                capture_output=True, text=True, timeout=30)
+    except subprocess.CalledProcessError as exc:
+        summary = summarize_aapt_error(exc.stderr or exc.output)
+        raise AaptError(exc.returncode, summary) from None
+    except subprocess.TimeoutExpired as exc:
+        raise subprocess.TimeoutExpired("aapt", exc.timeout) from None
+    except OSError as exc:
+        raise OSError(exc.errno, "Unable to run aapt") from None
     lines = [line for line in result.stdout.splitlines() if line.startswith("package:")]
     if len(lines) != 1:
         raise ValueError("Expected one aapt package line")
