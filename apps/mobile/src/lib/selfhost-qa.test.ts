@@ -189,3 +189,64 @@ it("aborts on timeout via the probe signal without accepting or writing", async 
     vi.useRealTimers()
   }
 })
+
+it("treats 5xx responses as temporarily unavailable without reading bodies", async () => {
+  send.mockClear()
+
+  for (const status of [500, 502, 503]) {
+    const text = vi.fn(() => new Promise<string>(() => {}))
+    const cancel = vi.fn(async () => {})
+    send.mockResolvedValueOnce({
+      status,
+      redirected: false,
+      url: "https://example.org/better-auth/get-session",
+      headers: new Headers(),
+      text,
+      body: { cancel },
+    } as unknown as Response)
+
+    expect(await checkQAOrigin("https://example.org")).toEqual({
+      ok: false,
+      error: "unavailable",
+    })
+    expect(text).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledTimes(1)
+  }
+
+  expect(send.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual", credentials: "omit" })
+})
+
+it("treats 429 responses as temporarily unavailable while keeping redirected errors incompatible", async () => {
+  send.mockClear()
+
+  const cancel = vi.fn(async () => {})
+  send.mockResolvedValueOnce({
+    status: 429,
+    redirected: false,
+    url: "https://example.org/better-auth/get-session",
+    headers: new Headers(),
+    body: { cancel },
+  } as unknown as Response)
+  expect(await checkQAOrigin("https://example.org")).toEqual({
+    ok: false,
+    error: "unavailable",
+  })
+  expect(cancel).toHaveBeenCalledTimes(1)
+
+  send.mockResolvedValueOnce(new Response(null, { status: 429 }))
+  expect(await probeQAOrigin("https://example.org")).toBe(false)
+
+  for (const spoofed of [
+    { status: 503, redirected: true, url: "https://example.org/better-auth/get-session" },
+    { status: 429, redirected: false, url: "https://other.example/better-auth/get-session" },
+  ]) {
+    send.mockResolvedValueOnce({
+      ...spoofed,
+      headers: new Headers(),
+    } as unknown as Response)
+    expect(await checkQAOrigin("https://example.org")).toEqual({
+      ok: false,
+      error: "incompatible",
+    })
+  }
+})

@@ -64,6 +64,7 @@ public final class ReaderActivity extends Activity {
     private static final int IMPORT = 1, EXPORT = 2;
     private static final String PREF_ORIGIN = "origin";
     private static final String PREF_PENDING_RESET = "pendingWebReset";
+    private static final String PREF_PENDING_CACHE_CLEAR = "pendingWebCacheClear";
     private static final String ACTION_SWITCH_SERVER = "dev.jaxrene.folofree.ACTION_SWITCH_SERVER";
     private static final String SHORTCUT_SWITCH_SERVER = "switch_server";
     private static final String STATE_ORIGIN = "readerOrigin";
@@ -214,10 +215,10 @@ public final class ReaderActivity extends Activity {
             final boolean openSwitchAfterReset = launchSwitch;
             startWebDataReset(() -> {
                 if (origin.isEmpty()) return;
-                attachWebView(null);
                 if (openSwitchAfterReset) {
                     showSetup(true, false);
                 } else {
+                    attachWebView(null);
                     runStartupCompatibilityProbe();
                 }
             });
@@ -249,7 +250,7 @@ public final class ReaderActivity extends Activity {
         setIntent(intent);
         if (publicMode && isSwitchIntent(intent)) {
             intent.setAction(Intent.ACTION_MAIN);
-            if (!setupCommitLocked) {
+            if (!setupCommitLocked && !resetInFlight && !isPendingReset()) {
                 if (origin.isEmpty()) {
                     showSetup(false, false);
                 } else {
@@ -268,6 +269,9 @@ public final class ReaderActivity extends Activity {
     }
 
     private void attachWebView(Bundle state) {
+        if (resetInFlight || isPendingReset() || origin == null || origin.isEmpty()) {
+            return;
+        }
         destroyWeb(!resetInFlight && !isPendingReset());
         hasCommittedPage = false;
         if (offlineHostHint != null) offlineHostHint.setText(origin);
@@ -281,11 +285,13 @@ public final class ReaderActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
         web = view;
 
-        if (clearCacheOnNextAttach) {
-            clearCacheOnNextAttach = false;
+        boolean clearedCache = clearCacheOnNextAttach || isPendingCacheClear();
+        if (clearedCache) {
             view.clearCache(true);
             view.clearHistory();
             view.clearFormData();
+            clearCacheOnNextAttach = false;
+            getPreferences(MODE_PRIVATE).edit().remove(PREF_PENDING_CACHE_CLEAR).commit();
         }
 
         WebSettings settings = view.getSettings();
@@ -395,7 +401,7 @@ public final class ReaderActivity extends Activity {
             }
         });
 
-        if (state == null || !origin.equals(state.getString(STATE_ORIGIN))
+        if (clearedCache || state == null || !origin.equals(state.getString(STATE_ORIGIN))
                 || view.restoreState(state) == null) {
             view.loadUrl(origin + "/mobile");
         } else {
@@ -714,7 +720,8 @@ public final class ReaderActivity extends Activity {
         }
 
         // Same-origin retry while still bound: keep existing session, storage, and cache.
-        if (web != null && candidate.equals(origin) && !resetInFlight && !isPendingReset()) {
+        if (web != null && candidate.equals(origin)
+                && !resetInFlight && !isPendingReset() && !isPendingCacheClear()) {
             setSetupBusy(false, false);
             setupBoundMode = false;
             setupReturnToOffline = false;
@@ -737,6 +744,7 @@ public final class ReaderActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit()
                     .putString(PREF_ORIGIN, origin)
                     .putBoolean(PREF_PENDING_RESET, true)
+                    .putBoolean(PREF_PENDING_CACHE_CLEAR, true)
                     .commit();
             Runnable finishSwitch = () -> finishActivatedOrigin(candidate);
             if (resetInFlight) {
@@ -770,8 +778,17 @@ public final class ReaderActivity extends Activity {
         setupReturnToOffline = false;
         setupView.setVisibility(View.GONE);
         applySurfaceColors(false);
-        if (returnOffline || web == null) {
+        if (returnOffline) {
             if (offlineView != null) offlineView.setVisibility(View.VISIBLE);
+        } else if (web == null) {
+            if (!origin.isEmpty() && !resetInFlight && !isPendingReset()) {
+                attachWebView(null);
+                if (publicMode && !startupVerified) {
+                    runStartupCompatibilityProbe();
+                }
+            } else if (offlineView != null) {
+                offlineView.setVisibility(View.VISIBLE);
+            }
         } else {
             web.setVisibility(View.VISIBLE);
             updateLoginSwitchButton(web.getUrl());
@@ -787,6 +804,7 @@ public final class ReaderActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit()
                 .remove(PREF_ORIGIN)
                 .putBoolean(PREF_PENDING_RESET, true)
+                .putBoolean(PREF_PENDING_CACHE_CLEAR, true)
                 .commit();
         origin = "";
         showSetup(false, false);
@@ -799,7 +817,10 @@ public final class ReaderActivity extends Activity {
         clearCacheOnNextAttach = true;
         pendingAfterReset = onComplete;
 
-        getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_PENDING_RESET, true).commit();
+        getPreferences(MODE_PRIVATE).edit()
+                .putBoolean(PREF_PENDING_RESET, true)
+                .putBoolean(PREF_PENDING_CACHE_CLEAR, true)
+                .commit();
         destroyWeb(false);
 
         WebStorage.getInstance().deleteAllData();
@@ -881,6 +902,7 @@ public final class ReaderActivity extends Activity {
     }
 
     private void retryLoad() {
+        if (resetInFlight || isPendingReset() || origin == null || origin.isEmpty()) return;
         if (offlineView != null) offlineView.setVisibility(View.GONE);
         hasCommittedPage = false;
         if (web != null) {
@@ -913,6 +935,10 @@ public final class ReaderActivity extends Activity {
 
     private boolean isPendingReset() {
         return getPreferences(MODE_PRIVATE).getBoolean(PREF_PENDING_RESET, false);
+    }
+
+    private boolean isPendingCacheClear() {
+        return getPreferences(MODE_PRIVATE).getBoolean(PREF_PENDING_CACHE_CLEAR, false);
     }
 
     private boolean isOfflineVisible() {
@@ -1246,7 +1272,7 @@ public final class ReaderActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (web != null && !resetInFlight && !isPendingReset()) {
+        if (web != null && !resetInFlight && !isPendingReset() && !isPendingCacheClear()) {
             out.putString(STATE_ORIGIN, origin);
             web.saveState(out);
         }
