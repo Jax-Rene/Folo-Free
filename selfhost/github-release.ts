@@ -19,6 +19,84 @@ export interface GitHubReleaseInfo {
 
 const REPO_PATTERN = /^[\w.-]+\/[\w.-]+$/
 const VERSION_PATTERN = /^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/
+const MAX_ASSET_SIZE = 512 * 1024 * 1024
+const RELEASE_URL_PATTERN =
+  /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/releases\/tag\/(v?\d{1,5}\.\d{1,5}\.\d{1,5})$/
+
+// Exact APK filenames used to match native reader builds on GitHub Releases.
+// Filename matching only prevents cross-app prompt confusion and is never security authentication.
+export const NATIVE_READER_APK_NAMES = [
+  "Folo-Free-Reader.apk",
+  "dev.jaxrene.folo.selfhost.reader.apk",
+] as const
+
+const NATIVE_READER_APK_NAME_SET = new Set<string>(NATIVE_READER_APK_NAMES)
+
+function parseSemver(value: string): string | null {
+  const match = VERSION_PATTERN.exec(value)
+  if (!match) return null
+  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`
+}
+
+function parseReleasePageRepo(url: string, expectedTag: string): string | null {
+  const match = RELEASE_URL_PATTERN.exec(url)
+  if (!match) return null
+  const [, owner, repoName, urlTag] = match
+  if (
+    !owner ||
+    !repoName ||
+    !urlTag ||
+    owner === "." ||
+    owner === ".." ||
+    repoName === "." ||
+    repoName === ".." ||
+    urlTag !== expectedTag
+  ) {
+    return null
+  }
+  return `${owner}/${repoName}`
+}
+
+function isNativeReaderAsset(
+  asset: GitHubReleaseAsset | undefined,
+  repo: string,
+  tag: string,
+): asset is GitHubReleaseAsset {
+  if (!asset || !NATIVE_READER_APK_NAME_SET.has(asset.name)) return false
+  if (!Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > MAX_ASSET_SIZE) {
+    return false
+  }
+  return asset.url === `https://github.com/${repo}/releases/download/${tag}/${asset.name}`
+}
+
+function pickNativeReaderAsset(
+  assets: GitHubReleaseAsset[],
+  repo: string,
+  tag: string,
+): GitHubReleaseAsset | undefined {
+  for (const name of NATIVE_READER_APK_NAMES) {
+    const found = assets.find(
+      (asset) => asset.name === name && isNativeReaderAsset(asset, repo, tag),
+    )
+    if (found) return found
+  }
+  return undefined
+}
+
+export function isNativeReaderGitHubRelease(
+  release: GitHubReleaseInfo | null | undefined,
+): release is GitHubReleaseInfo {
+  if (!release || typeof release !== "object") return false
+  const tag = typeof release.tag === "string" ? release.tag : ""
+  const version = typeof release.version === "string" ? release.version : ""
+  const tagVersion = parseSemver(tag)
+  const releaseVersion = parseSemver(version)
+  if (!tagVersion || !releaseVersion || tagVersion !== releaseVersion) return false
+  if (typeof release.url !== "string") return false
+  const repo = parseReleasePageRepo(release.url, tag)
+  if (!repo) return false
+  return isNativeReaderAsset(release.assets?.android, repo, tag)
+}
 
 export function compareSemver(a: string, b: string): number {
   const ma = VERSION_PATTERN.exec(a.trim())
@@ -79,14 +157,17 @@ export function parseGitHubRelease(raw: unknown, repo: string): GitHubReleaseInf
       !assetUrl.startsWith(downloadPrefix) ||
       !Number.isSafeInteger(assetSize) ||
       assetSize < 1 ||
-      assetSize > 512 * 1024 * 1024
+      assetSize > MAX_ASSET_SIZE
     ) {
       continue
     }
     validAssets.push({ name: assetName, size: assetSize, url: assetUrl })
   }
 
-  const android = pickAsset(validAssets, [/reader.*\.apk$/i, /android.*\.apk$/i, /\.apk$/i])
+  // Prefer exact native reader APK names when present; fall back to public Android APKs for other clients.
+  const android =
+    pickNativeReaderAsset(validAssets, repo, tag) ??
+    pickAsset(validAssets, [/android.*\.apk$/i, /\.apk$/i])
   const macos = pickAsset(validAssets, [/macos.*\.zip$/i, /mac.*\.zip$/i])
 
   return {

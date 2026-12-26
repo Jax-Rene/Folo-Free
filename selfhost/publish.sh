@@ -20,6 +20,10 @@ gh release download "$draft" --dir "$work" --pattern Folo-Free-Server.tar.gz --p
   shasum -a 256 Folo-Free-Server.tar.gz Folo-Free-macOS.zip | diff - SHA256SUMS
 )
 apps/selfhost-android/build.sh --public "$work/Folo-Free-Android.apk" "$keys"
+python3 selfhost/verify-release.py \
+  --tag "$version" \
+  --macos-zip "$work/Folo-Free-macOS.zip" \
+  --apk "$work/Folo-Free-Android.apk"
 (cd "$work" && shasum -a 256 Folo-Free-Android.apk > Folo-Free-Android.apk.sha256)
 gh release upload "$draft" "$work"/Folo-Free-Android.apk{,.sha256} --clobber
 gh release edit "$draft" --target "$sha" --tag "$version" --title "Folo Free $version" --draft=false --latest

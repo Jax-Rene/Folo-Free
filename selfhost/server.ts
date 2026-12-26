@@ -11,7 +11,7 @@ import { androidUpdate, sendAndroidUpdate } from "./android-update.ts"
 import type { Outline } from "./feeds.ts"
 import { escapeXml, exportOpml, hash, parseOpml, Problem } from "./feeds.ts"
 import type { GitHubReleaseInfo } from "./github-release.ts"
-import { createGitHubReleaseChecker } from "./github-release.ts"
+import { createGitHubReleaseChecker, isNativeReaderGitHubRelease } from "./github-release.ts"
 import type { Query } from "./store.ts"
 import { article, feedInfo, now, pool, Store, subscription } from "./store.ts"
 
@@ -320,12 +320,19 @@ export function createApp(store: Store, config: Config) {
     }
     if (route === "GET /local/update-info") {
       const force = params.force === "1" || params.force === "true"
-      const [android, github] = await Promise.all([
+      const [android, rawGitHub] = await Promise.all([
         native ? androidUpdate(config.androidUpdateDir).catch(() => null) : Promise.resolve(null),
         config.githubRelease
           ? config.githubRelease({ force }).catch(() => null)
           : Promise.resolve(null),
       ])
+      // Filter out non-reader GitHub releases for native Android clients (including older builds)
+      // while keeping web and macOS responses unchanged.
+      const github = native
+        ? isNativeReaderGitHubRelease(rawGitHub)
+          ? rawGitHub
+          : null
+        : rawGitHub
       return json({ android, github })
     }
     if (route === "GET /local/mobile.css" || route === "GET /local/mobile.js")

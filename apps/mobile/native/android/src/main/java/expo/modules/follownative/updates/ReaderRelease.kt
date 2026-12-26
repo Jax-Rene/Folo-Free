@@ -70,7 +70,10 @@ internal class ReaderRelease(private val context: Context) {
       source.hash.hex()
     }
     check(hash == release.digest)
-    val candidate = requireNotNull(pm.getPackageArchiveInfo(file.path, flags))
+    // AOSP Android 9-10 only call collectCertificates in getPackageArchiveInfo when GET_SIGNATURES is set,
+    // while GET_SIGNING_CERTIFICATES is still required to populate signingInfo on API 28+.
+    val archiveFlags = flags or PackageManager.GET_SIGNATURES
+    val candidate = requireNotNull(pm.getPackageArchiveInfo(file.path, archiveFlags))
     check(candidate.packageName == READER_PACKAGE && candidate.versionName == release.name)
     val code = if (Build.VERSION.SDK_INT >= 28) candidate.longVersionCode else candidate.versionCode.toLong()
     check(code == release.code.toLong() && candidate.applicationInfo!!.minSdkVersion <= Build.VERSION.SDK_INT)
