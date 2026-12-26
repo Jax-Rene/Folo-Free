@@ -16,6 +16,7 @@ import { NavigationBlurEffectHeader } from "@/src/components/layouts/views/SafeN
 import { gentleSpringPreset } from "@/src/constants/spring"
 import { TIMELINE_VIEW_SELECTOR_HEIGHT } from "@/src/constants/ui"
 import { useIsTabletLayout } from "@/src/lib/responsive"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import {
   ActionGroup,
   EntrySortOrderActionButton,
@@ -78,8 +79,10 @@ export function TimelineHeader({ feedId }: { feedId?: string }) {
           </EntryListContext>
         )
       }, [entryListContext, feedId, isLoggedIn, shouldShowEntrySort])}
-      headerHideableBottom={isTimeline || isSubscriptions ? TimelineViewSelector : undefined}
-      headerHideableBottomHeight={TIMELINE_VIEW_SELECTOR_HEIGHT}
+      headerHideableBottom={
+        !isSelfhostQA && (isTimeline || isSubscriptions) ? TimelineViewSelector : undefined
+      }
+      headerHideableBottomHeight={!isSelfhostQA ? TIMELINE_VIEW_SELECTOR_HEIGHT : 0}
     />
   )
 }

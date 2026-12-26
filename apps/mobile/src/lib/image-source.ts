@@ -16,6 +16,33 @@ export const isSameOriginAsApi = (uri: string, apiUrl: string): boolean => {
 export const isSelfhostLocalIconPath = (uri?: string | null): boolean =>
   typeof uri === "string" && /^\/local\/icon\/\d+$/.test(uri)
 
+export const buildSelfhostImageHeaders = ({
+  sourceHeaders,
+  cookie,
+  nativeHeader,
+  expoOrigin,
+}: {
+  sourceHeaders?: Record<string, string>
+  cookie?: string
+  nativeHeader: string
+  expoOrigin: string
+}): Record<string, string> => {
+  const headers: Record<string, string> = { ...sourceHeaders }
+  for (const key of Object.keys(headers)) {
+    const lower = key.toLowerCase()
+    if (lower === "origin" || lower === "referer") {
+      delete headers[key]
+    }
+  }
+  headers["x-folo-native"] = nativeHeader
+  headers["expo-origin"] = expoOrigin
+  const hasCookieHeader = Object.keys(headers).some((key) => key.toLowerCase() === "cookie")
+  if (!hasCookieHeader && cookie) {
+    headers.cookie = cookie
+  }
+  return headers
+}
+
 export const resolveSelfhostSiteFavicon = (siteUrl?: string | null): string | undefined => {
   if (!siteUrl) return undefined
   try {

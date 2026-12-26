@@ -3,7 +3,7 @@ import { runInNewContext, Script } from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 
 import { getImageProxyUrl } from "../../../lib/img-proxy"
-import { atStart, imageProxyFallback, readerBridge } from "./injected-js"
+import { atStart, createSelfhostMediaBridge, imageProxyFallback, readerBridge } from "./injected-js"
 
 type FakeElement = {
   tagName: string
@@ -128,5 +128,84 @@ describe("imageProxyFallback", () => {
     expect(fail(createElement("IMG", "file:///android_asset/a.png"))).toBe(
       "file:///android_asset/a.png",
     )
+  })
+})
+
+describe("createSelfhostMediaBridge", () => {
+  it("intercepts same-origin /media/ images and resolves them with data URIs", () => {
+    const origin = "https://reader.example.org"
+    const mediaUrl = `${origin}/media/abc123`
+    const externalUrl = "https://cdn.example.net/photo.png"
+    const postMessage = vi.fn()
+
+    const makeImg = (src: string) => {
+      const attrs = new Map<string, string>([
+        ["src", src],
+        ["crossorigin", "anonymous"],
+      ])
+      const dataset: Record<string, string> = {}
+      const listeners = new Map<string, () => void>()
+      return {
+        tagName: "IMG",
+        dataset,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, value: string) => {
+          attrs.set(name, value)
+        },
+        removeAttribute: (name: string) => {
+          attrs.delete(name)
+        },
+        addEventListener: (name: string, fn: () => void) => {
+          listeners.set(name, fn)
+        },
+        triggerLoad: () => listeners.get("load")?.(),
+      }
+    }
+
+    const mediaImg = makeImg(mediaUrl)
+    const externalImg = makeImg(externalUrl)
+    const images = [mediaImg, externalImg]
+    const setContentHeight = vi.fn()
+
+    const windowObj: Record<string, unknown> = {
+      addEventListener: vi.fn(),
+      webkit: { messageHandlers: { message: { postMessage } } },
+      bridge: { setContentHeight },
+    }
+    const documentObj = {
+      readyState: "complete",
+      documentElement: { scrollHeight: 420 },
+      querySelector: () => ({ scrollHeight: 420 }),
+      querySelectorAll: (selector: string) =>
+        selector === "img[data-selfhost-media-src]"
+          ? images.filter((img) => Boolean(img.dataset.selfhostMediaSrc))
+          : images,
+      addEventListener: vi.fn(),
+    }
+
+    const script = createSelfhostMediaBridge(origin)
+    expect(() => new Script(script)).not.toThrow()
+    runInNewContext(script, {
+      window: windowObj,
+      document: documentObj,
+    })
+
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ type: "loadSelfhostMedia", payload: { url: mediaUrl } }),
+    )
+    expect(mediaImg.getAttribute("crossorigin")).toBeNull()
+    expect(mediaImg.getAttribute("src")).toBeNull()
+    expect(externalImg.getAttribute("src")).toBe(externalUrl)
+
+    const resolve = windowObj.__FO_RESOLVE_SELFHOST_MEDIA__ as (
+      url: string,
+      dataUri: string | null,
+    ) => void
+    const dataUri = "data:image/png;base64,AAAA"
+    resolve(mediaUrl, dataUri)
+
+    expect(mediaImg.getAttribute("src")).toBe(dataUri)
+    mediaImg.triggerLoad()
+    expect(setContentHeight).toHaveBeenCalledWith(420)
   })
 })

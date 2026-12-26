@@ -119,6 +119,10 @@ export function createApp(store: Store, config: Config) {
     "POST /better-auth/sign-out",
     "GET /status/configs",
     "GET /settings",
+    "PATCH /settings/general",
+    "PATCH /settings/appearance",
+    "PATCH /settings/integration",
+    "PATCH /settings/ai",
     "GET /actions",
     "GET /sync/state",
     "GET /subscriptions",
@@ -139,6 +143,8 @@ export function createApp(store: Store, config: Config) {
     "DELETE /reads",
     "POST /reads/all",
     "GET /collections",
+    "POST /collections",
+    "DELETE /collections",
   ])
   const attempts = new Map<string, { start: number; count: number }>()
   const user = {
@@ -200,7 +206,10 @@ export function createApp(store: Store, config: Config) {
       ) {
         throw new Problem(403, "Native reader is not available for this request")
       }
-      if (!nativeRoutes.has(route)) throw new Problem(404, "Unsupported native reader route")
+      const nativeAllowed =
+        nativeRoutes.has(route) ||
+        (method === "GET" && (/^\/media\/[^/]+$/.test(path) || /^\/local\/icon\/\d+$/.test(path)))
+      if (!nativeAllowed) throw new Problem(404, "Unsupported native reader route")
       res.setHeader("x-folo-native", "android-reader-v1")
     }
     if (
@@ -344,7 +353,9 @@ export function createApp(store: Store, config: Config) {
       })
       return data({ successfulItems, conflictItems, parsedErrorItems })
     }
-    const parseTranslationRange = (body: Record<string, unknown>): TranslationRangeOptions | null => {
+    const parseTranslationRange = (
+      body: Record<string, unknown>,
+    ): TranslationRangeOptions | null => {
       if (body.start === undefined && body.count === undefined) return null
       const start = body.start === undefined ? 0 : body.start
       const count = body.count === undefined ? 6 : body.count
@@ -604,7 +615,12 @@ export function createApp(store: Store, config: Config) {
             return json({ ...result, html: localImages(result.html) })
           }
         }
-        const result = await ai(id, action, str(b.language) || "zh-CN", requested ?? activeProvider())
+        const result = await ai(
+          id,
+          action,
+          str(b.language) || "zh-CN",
+          requested ?? activeProvider(),
+        )
         return json("html" in result ? { ...result, html: localImages(result.html) } : result)
       }
       default:

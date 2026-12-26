@@ -22,6 +22,7 @@ import {
 } from "@/src/components/ui/grouped/GroupedList"
 import { Switch } from "@/src/components/ui/switch/Switch"
 import type { NavigationControllerView } from "@/src/lib/navigation/types"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 
 import { PaidSettingCell } from "../components/PaidSettingCell"
 
@@ -178,23 +179,27 @@ export const ReadingScreen: NavigationControllerView = () => {
         </GroupedInsetListCell>
       </GroupedInsetListCard>
 
-      <GroupedInsetListSectionHeader label={t("appearance.misc")} />
-      <GroupedInsetListCard>
-        <PaidSettingCell
-          label={t("appearance.hide_recent_reader.label")}
-          description={t("appearance.hide_recent_reader.description")}
-          locked={isHideRecentReaderLocked}
-        >
-          <Switch
-            size="sm"
-            value={hideRecentReader}
-            disabled={isHideRecentReaderLocked}
-            onValueChange={(val) => {
-              setUISetting("hideRecentReader", val)
-            }}
-          />
-        </PaidSettingCell>
-      </GroupedInsetListCard>
+      {!isSelfhostQA && (
+        <>
+          <GroupedInsetListSectionHeader label={t("appearance.misc")} />
+          <GroupedInsetListCard>
+            <PaidSettingCell
+              label={t("appearance.hide_recent_reader.label")}
+              description={t("appearance.hide_recent_reader.description")}
+              locked={isHideRecentReaderLocked}
+            >
+              <Switch
+                size="sm"
+                value={hideRecentReader}
+                disabled={isHideRecentReaderLocked}
+                onValueChange={(val) => {
+                  setUISetting("hideRecentReader", val)
+                }}
+              />
+            </PaidSettingCell>
+          </GroupedInsetListCard>
+        </>
+      )}
     </SafeNavigationScrollView>
   )
 }

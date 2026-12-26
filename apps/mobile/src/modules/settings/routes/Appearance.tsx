@@ -21,6 +21,7 @@ import {
   requestNotificationPermission,
   setBadgeCountAsyncWithPermission,
 } from "@/src/lib/permission"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 
 import { PaidSettingCell } from "../components/PaidSettingCell"
 import { ReadingScreen } from "./Reading"
@@ -130,26 +131,28 @@ export const AppearanceScreen = () => {
 
       <GroupedInsetListSectionHeader label={t("appearance.unread_count.label")} />
       <GroupedInsetListCard>
-        <GroupedInsetListCell
-          label={t("appearance.unread_count.badge.app_icon_label")}
-          description={t("appearance.unread_count.badge.app_icon_description")}
-        >
-          <Switch
-            size="sm"
-            value={showUnreadCountBadgeMobile}
-            onValueChange={async (val) => {
-              setUISetting("showUnreadCountBadgeMobile", val)
-              if (val && !(await requestNotificationPermission())) {
-                // Without the permission the badge can't show, so the switch must not stay on
-                setUISetting("showUnreadCountBadgeMobile", false)
-                return
-              }
-              void setBadgeCountAsyncWithPermission(val ? getUnreadAll() : 0, {
-                skipSettingCheck: true,
-              })
-            }}
-          />
-        </GroupedInsetListCell>
+        {!isSelfhostQA && (
+          <GroupedInsetListCell
+            label={t("appearance.unread_count.badge.app_icon_label")}
+            description={t("appearance.unread_count.badge.app_icon_description")}
+          >
+            <Switch
+              size="sm"
+              value={showUnreadCountBadgeMobile}
+              onValueChange={async (val) => {
+                setUISetting("showUnreadCountBadgeMobile", val)
+                if (val && !(await requestNotificationPermission())) {
+                  // Without the permission the badge can't show, so the switch must not stay on
+                  setUISetting("showUnreadCountBadgeMobile", false)
+                  return
+                }
+                void setBadgeCountAsyncWithPermission(val ? getUnreadAll() : 0, {
+                  skipSettingCheck: true,
+                })
+              }}
+            />
+          </GroupedInsetListCell>
+        )}
         <GroupedInsetListCell
           label={t("appearance.unread_count.view_and_subscription.label")}
           description={t("appearance.unread_count.view_and_subscription.description")}
@@ -166,20 +169,22 @@ export const AppearanceScreen = () => {
 
       <GroupedInsetListSectionHeader label={t("appearance.subscriptions")} marginSize="small" />
       <GroupedInsetListCard>
-        <PaidSettingCell
-          label={t("appearance.hide_extra_badge.label")}
-          description={t("appearance.hide_extra_badge.description_mobile")}
-          locked={isHideExtraBadgeLocked}
-        >
-          <Switch
-            size="sm"
-            value={hideExtraBadge}
-            disabled={isHideExtraBadgeLocked}
-            onValueChange={(val) => {
-              setUISetting("hideExtraBadge", val)
-            }}
-          />
-        </PaidSettingCell>
+        {!isSelfhostQA && (
+          <PaidSettingCell
+            label={t("appearance.hide_extra_badge.label")}
+            description={t("appearance.hide_extra_badge.description_mobile")}
+            locked={isHideExtraBadgeLocked}
+          >
+            <Switch
+              size="sm"
+              value={hideExtraBadge}
+              disabled={isHideExtraBadgeLocked}
+              onValueChange={(val) => {
+                setUISetting("hideExtraBadge", val)
+              }}
+            />
+          </PaidSettingCell>
+        )}
         <GroupedInsetListCell
           label={t("appearance.thumbnail_ratio.title")}
           description={t("appearance.thumbnail_ratio.description")}

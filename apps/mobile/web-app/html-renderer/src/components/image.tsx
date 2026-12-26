@@ -80,7 +80,6 @@ export const MarkdownImage = (props: HTMLProps<"img">) => {
           isLoading && "opacity-0",
           scaleWidth && scaleHeight && "absolute inset-0",
         )}
-        crossOrigin="anonymous"
         src={src}
         ref={imageRef}
       />

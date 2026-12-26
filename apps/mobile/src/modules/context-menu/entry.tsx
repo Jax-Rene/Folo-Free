@@ -21,6 +21,7 @@ import { WebViewManager } from "@/src/components/native/webview/webview-manager"
 import { ContextMenu } from "@/src/components/ui/context-menu"
 import { Text } from "@/src/components/ui/typography/Text"
 import { useNavigation } from "@/src/lib/navigation/hooks"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { createLinkShareContent } from "@/src/lib/share"
 import { toast } from "@/src/lib/toast"
 import { useEntryExternalUrl } from "@/src/modules/entry-content/external-url"
@@ -213,21 +214,23 @@ export const EntryItemContextMenu = ({
           </ContextMenu.Item>
         )}
 
-        <ContextMenu.Item
-          key="PlayTts"
-          onSelect={() => {
-            void playEntryTts(id, {
-              toastTitle: t("entry_content.header.play_tts"),
-            })
-          }}
-        >
-          <ContextMenu.ItemIcon
-            ios={{
-              name: "speaker.wave.2",
+        {!isSelfhostQA && (
+          <ContextMenu.Item
+            key="PlayTts"
+            onSelect={() => {
+              void playEntryTts(id, {
+                toastTitle: t("entry_content.header.play_tts"),
+              })
             }}
-          />
-          <ContextMenu.ItemTitle>{t("entry_content.header.play_tts")}</ContextMenu.ItemTitle>
-        </ContextMenu.Item>
+          >
+            <ContextMenu.ItemIcon
+              ios={{
+                name: "speaker.wave.2",
+              }}
+            />
+            <ContextMenu.ItemTitle>{t("entry_content.header.play_tts")}</ContextMenu.ItemTitle>
+          </ContextMenu.Item>
+        )}
 
         {externalUrl && (
           <ContextMenu.Item

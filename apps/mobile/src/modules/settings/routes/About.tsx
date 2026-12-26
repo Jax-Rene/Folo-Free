@@ -194,39 +194,43 @@ export const AboutScreen = () => {
         </GroupedInsetListBaseCell>
       </GroupedInsetListCard>
 
-      <GroupedInsetListSectionHeader label={t("about.support")} />
-      <GroupedInsetListCard>
-        <GroupedInsetListCell
-          label={t("about.rateFolo")}
-          description={t("about.rateFoloDescription")}
-          onPress={() => {
-            void handleRateFolo()
-          }}
-        />
-        <GroupedInsetListCell
-          label={t("about.sendFeedback")}
-          description={t("about.sendFeedbackDescription")}
-          onPress={() => {
-            void handleSendFeedback()
-          }}
-        />
-      </GroupedInsetListCard>
+      {!isSelfhostQA && (
+        <>
+          <GroupedInsetListSectionHeader label={t("about.support")} />
+          <GroupedInsetListCard>
+            <GroupedInsetListCell
+              label={t("about.rateFolo")}
+              description={t("about.rateFoloDescription")}
+              onPress={() => {
+                void handleRateFolo()
+              }}
+            />
+            <GroupedInsetListCell
+              label={t("about.sendFeedback")}
+              description={t("about.sendFeedbackDescription")}
+              onPress={() => {
+                void handleSendFeedback()
+              }}
+            />
+          </GroupedInsetListCard>
 
-      <GroupedInsetListSectionHeader label={t("about.socialMedia")} />
-      <GroupedInsetListCard>
-        {links.map((link) => (
-          <GroupedInsetListNavigationLink
-            key={link.title}
-            label={link.title}
-            icon={
-              <GroupedInsetListNavigationLinkIcon backgroundColor={link.iconBackgroundColor}>
-                <link.icon color={link.iconColor} height={18} width={18} />
-              </GroupedInsetListNavigationLinkIcon>
-            }
-            onPress={() => Linking.openURL(link.url)}
-          />
-        ))}
-      </GroupedInsetListCard>
+          <GroupedInsetListSectionHeader label={t("about.socialMedia")} />
+          <GroupedInsetListCard>
+            {links.map((link) => (
+              <GroupedInsetListNavigationLink
+                key={link.title}
+                label={link.title}
+                icon={
+                  <GroupedInsetListNavigationLinkIcon backgroundColor={link.iconBackgroundColor}>
+                    <link.icon color={link.iconColor} height={18} width={18} />
+                  </GroupedInsetListNavigationLinkIcon>
+                }
+                onPress={() => Linking.openURL(link.url)}
+              />
+            ))}
+          </GroupedInsetListCard>
+        </>
+      )}
     </SafeNavigationScrollView>
   )
 }
