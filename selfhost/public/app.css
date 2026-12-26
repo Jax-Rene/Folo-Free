@@ -81,12 +81,24 @@ input::placeholder {
   color: #fff;
   font-weight: 600;
 }
+/* Fallback focus ring for WebViews without :focus-visible */
 input:focus,
-button:focus-visible,
-.button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--orange);
+button:focus,
+.button:focus,
+a:focus {
+  outline: 2px solid transparent;
   outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--orange);
+}
+@supports selector(:focus-visible) {
+  button:focus:not(:focus-visible),
+  .button:focus:not(:focus-visible),
+  a:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
 }
 header {
   background: var(--paper);
@@ -106,12 +118,15 @@ footer,
 #add {
   display: flex;
   align-items: center;
-  gap: 10px;
 }
 nav {
   min-height: 72px;
-  padding: 12px 0;
+  padding: 7px 0;
   flex-wrap: wrap;
+}
+nav > * {
+  margin-top: 5px;
+  margin-bottom: 5px;
 }
 .brand {
   font-size: 21px;
@@ -119,9 +134,16 @@ nav {
   letter-spacing: -0.8px;
   margin-right: auto;
 }
+nav .brand {
+  padding-right: 10px;
+}
+.brand img {
+  margin-right: 10px;
+  flex-shrink: 0;
+}
 .back {
   color: var(--orange);
-  margin-right: 12px;
+  margin-right: 22px;
 }
 h1 {
   margin: 44px 0 20px;
@@ -148,18 +170,36 @@ dialog {
 }
 #category {
   width: 22%;
+  margin-right: 10px;
 }
 #url {
   flex: 1;
+  margin-right: 10px;
 }
 .bar {
-  margin: 36px 0 16px;
+  margin: 26px 0 16px;
   flex-wrap: wrap;
 }
+.bar > * {
+  margin-top: 10px;
+  margin-right: 10px;
+}
+.bar > :last-child {
+  margin-right: 0;
+}
+.bar > h2 {
+  margin-right: auto;
+  padding-right: 10px;
+}
 .row {
-  gap: 14px;
   padding: 19px 22px;
   border-top: 1px solid var(--line);
+}
+.row > * {
+  margin-right: 14px;
+}
+.row > :last-child {
+  margin-right: 0;
 }
 .row:first-child {
   border: 0;
@@ -198,24 +238,32 @@ footer {
   text-align: right;
 }
 footer {
-  margin: 22px 0;
+  margin: 12px 0 22px;
   font-size: 13px;
   justify-content: space-between;
   flex-wrap: wrap;
 }
+footer > * {
+  margin-top: 10px;
+}
 footer span:first-child {
   font-weight: 600;
+}
+footer span:first-child:not(:empty) {
+  margin-right: 10px;
 }
 output:not(:empty) {
   display: block;
   white-space: pre-line;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
   margin: 12px 0;
   color: var(--orange);
   font-size: 14px;
 }
 dialog {
-  width: min(92%, 440px);
+  width: 92%;
+  max-width: 440px;
   max-height: 90vh;
   max-height: 90dvh;
   overflow: auto;
@@ -230,7 +278,9 @@ dialog .bar {
 }
 #remove {
   color: var(--danger);
-  margin-right: auto;
+}
+#cancel {
+  margin-left: auto;
 }
 label {
   display: block;
@@ -271,16 +321,24 @@ label input,
 @media (max-width: 700px) {
   #add {
     flex-wrap: wrap;
+    padding: 16px 16px 6px;
   }
   #url {
     flex-basis: 100%;
+    margin: 0 0 10px;
   }
   #category {
     flex: 1;
+    margin: 0 10px 10px 0;
+  }
+  #add button {
+    margin-bottom: 10px;
   }
   .row {
     padding: 14px 10px;
-    gap: 8px;
+  }
+  .row > * {
+    margin-right: 8px;
   }
   .row img,
   .row span {
@@ -289,18 +347,26 @@ label input,
   .row em {
     min-width: 0;
   }
-  .bar h2 {
+  .bar > h2 {
     width: 100%;
+    padding-right: 0;
   }
   nav {
     min-height: 60px;
-    gap: 6px;
+    padding: 9px 0;
+  }
+  nav > * {
+    margin-top: 3px;
+    margin-bottom: 3px;
   }
   .brand {
     font-size: 18px;
   }
+  nav .brand {
+    padding-right: 6px;
+  }
   .back {
-    margin-right: 2px;
+    margin-right: 8px;
   }
   .login form {
     padding: 24px 20px;
@@ -321,11 +387,11 @@ label input,
   .login .brand {
     font-size: 16px;
     line-height: 1.2;
-    gap: 8px;
   }
   .login .brand img {
     width: 24px;
     height: auto;
+    margin-right: 8px;
   }
   .login h1 {
     margin: 10px 0 0;
