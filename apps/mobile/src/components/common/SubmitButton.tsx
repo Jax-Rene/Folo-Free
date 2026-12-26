@@ -18,24 +18,27 @@ import { ReAnimatedPressable } from "./AnimatedComponents"
 export function SubmitButton({
   isLoading,
   title,
+  highContrast = false,
   ...props
-}: PressableProps & { isLoading?: boolean; title: string }) {
+}: PressableProps & { isLoading?: boolean; title: string; highContrast?: boolean }) {
   const disabled = props.disabled || isLoading
+  const useDisabledSurface = Boolean(disabled && !(isLoading && highContrast))
   const disableColor = useColor("gray6")
-  const disabledTextColor = useColor("gray2")
+  const disabledTextColor = useColor(highContrast ? "secondaryLabel" : "gray2")
+  const textColor = highContrast ? "#171717" : "white"
 
-  const disabledValue = useSharedValue(1)
+  const disabledValue = useSharedValue(highContrast && !useDisabledSurface ? 0 : 1)
   useEffect(() => {
     cancelAnimation(disabledValue)
-    disabledValue.value = withTiming(disabled ? 1 : 0)
-  }, [disabled, disabledValue])
+    disabledValue.value = withTiming(useDisabledSurface ? 1 : 0)
+  }, [useDisabledSurface, disabledValue])
 
   const buttonStyle = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(disabledValue.value, [1, 0], [disableColor, accentColor]),
   }))
 
   const textStyle = useAnimatedStyle(() => ({
-    color: interpolateColor(disabledValue.value, [1, 0], [disabledTextColor, "white"]),
+    color: interpolateColor(disabledValue.value, [1, 0], [disabledTextColor, textColor]),
   }))
 
   return (
@@ -44,12 +47,13 @@ export function SubmitButton({
       disabled={disabled}
       style={[buttonStyle, props.style]}
       className={cn(
-        "flex h-[48] flex-row items-center justify-center rounded-2xl",
+        "flex flex-row items-center justify-center rounded-2xl",
+        highContrast ? "min-h-12 py-2" : "h-[48]",
         props.className,
       )}
     >
       {isLoading ? (
-        <PlatformActivityIndicator color="white" />
+        <PlatformActivityIndicator color={textColor} />
       ) : (
         <Animated.Text className="text-center text-xl font-semibold" style={textStyle}>
           {title}

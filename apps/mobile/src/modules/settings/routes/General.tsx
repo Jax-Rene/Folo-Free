@@ -3,6 +3,7 @@ import { useFreeTranslationAllowance, useHasFreeTranslationTrial } from "@follow
 import { useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { useTranslation } from "react-i18next"
+import { useWindowDimensions } from "react-native"
 
 import type { MobileSupportedLanguages } from "@/src/@types/constants"
 import { currentSupportedLanguages } from "@/src/@types/constants"
@@ -36,7 +37,13 @@ import { PaidSettingCell } from "../components/PaidSettingCell"
 const settingSelectWrapperClassName = "w-[200px] shrink"
 const settingLabelClassName = "min-w-32"
 
-export function LanguageSelect({ settingKey }: { settingKey: "language" | "actionLanguage" }) {
+export function LanguageSelect({
+  settingKey,
+  stacked = false,
+}: {
+  settingKey: "language" | "actionLanguage"
+  stacked?: boolean
+}) {
   const { t } = useTranslation("settings")
   const languageMapWithTranslation = useMemo(() => {
     const languageKeys =
@@ -76,12 +83,24 @@ export function LanguageSelect({ settingKey }: { settingKey: "language" | "actio
           : defaultResources[language]?.lang.name
       }
       options={languageMapWithTranslation}
+      wrapperClassName={stacked ? "w-full pl-0" : undefined}
+      textClassName={
+        stacked ? "text-left text-[#A83B00] dark:text-accent" : "text-[#A83B00] dark:text-accent"
+      }
     />
   )
 }
 
+// Stack label/description above a full-width select on narrow viewports or scaled system fonts
+// so both the description and selected language remain readable without truncating
+const STACKED_LANGUAGE_MAX_WIDTH = 390
+const STACKED_LANGUAGE_MIN_FONT_SCALE = 1.15
+
 function LanguageSetting({ settingKey }: { settingKey: "language" | "actionLanguage" }) {
   const { t } = useTranslation("settings")
+  const { width, fontScale } = useWindowDimensions()
+  const isStacked =
+    width < STACKED_LANGUAGE_MAX_WIDTH || fontScale >= STACKED_LANGUAGE_MIN_FONT_SCALE
 
   return (
     <GroupedInsetListCell
@@ -93,10 +112,12 @@ function LanguageSetting({ settingKey }: { settingKey: "language" | "actionLangu
           ? t("general.language.description")
           : t("general.action_language.description")
       }
-      leftClassName={settingLabelClassName}
-      rightClassName={settingSelectWrapperClassName}
+      className={isStacked ? "flex-col items-stretch justify-start gap-2.5" : undefined}
+      // Override GroupedInsetListCell's default flex-1 so Yoga keeps intrinsic height in flex-col
+      leftClassName={isStacked ? "flex-none w-full" : settingLabelClassName}
+      rightClassName={isStacked ? "mb-0 ml-0 w-full" : settingSelectWrapperClassName}
     >
-      <LanguageSelect settingKey={settingKey} />
+      <LanguageSelect settingKey={settingKey} stacked={isStacked} />
     </GroupedInsetListCell>
   )
 }
