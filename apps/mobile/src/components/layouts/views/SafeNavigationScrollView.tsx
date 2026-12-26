@@ -83,6 +83,8 @@ export const SafeNavigationScrollView = ({
   useImperativeHandle(forwardedRef, () => {
     return Object.assign({}, ref.current!, {
       checkScrollToBottom,
+      scrollTo: (options?: { x?: number; y?: number; animated?: boolean }) =>
+        ref.current?.scrollTo(options),
     })
   })
   const { opacity } = use(BottomTabBarBackgroundContext)

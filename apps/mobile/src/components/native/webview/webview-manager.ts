@@ -6,6 +6,7 @@ import { SharedWebViewModule } from "./index"
 
 type WebViewEntryPayload = EntryModel & {
   spotlightRules?: SpotlightRule[]
+  __anchorViewportTop?: number
 }
 
 /**

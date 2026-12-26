@@ -17,6 +17,7 @@ interface UseWebViewEntryOptions {
   showReadability?: boolean
   showTranslation?: boolean
   bilingualHtml?: string
+  getViewportTop?: () => number
 }
 
 /**
@@ -50,7 +51,12 @@ export function useWebViewEntry({
   showReadability,
   showTranslation,
   bilingualHtml,
+  getViewportTop,
 }: UseWebViewEntryOptions) {
+  const getViewportTopRef = useRef(getViewportTop)
+  getViewportTopRef.current = getViewportTop
+  const lastEntryIdRef = useRef<string | null>(null)
+  const lastSentContentRef = useRef<string | null | undefined>(undefined)
   const entry = useEntry(entryId, (state) => state)
   const language = useActionLanguage()
   const translation = useEntryTranslation({
@@ -140,7 +146,16 @@ export function useWebViewEntry({
   }, [spotlightRules])
 
   useEffect(() => {
-    WebViewManager.setEntry(entryInWebview)
+    if (!entryInWebview) return
+    const isSameEntryContentUpdate =
+      lastEntryIdRef.current === entryInWebview.id &&
+      lastSentContentRef.current !== entryInWebview.content
+    const anchorTop = isSameEntryContentUpdate ? (getViewportTopRef.current?.() ?? 0) : 0
+    WebViewManager.setEntry(
+      anchorTop > 0 ? { ...entryInWebview, __anchorViewportTop: anchorTop } : entryInWebview,
+    )
+    lastEntryIdRef.current = entryInWebview.id
+    lastSentContentRef.current = entryInWebview.content
   }, [entryInWebview])
 
   return {

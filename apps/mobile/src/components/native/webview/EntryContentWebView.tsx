@@ -32,6 +32,8 @@ type EntryContentWebViewProps = {
   showReadability?: boolean
   showTranslation?: boolean
   bilingualHtml?: string
+  getViewportTop?: () => number
+  onScrollDelta?: (deltaY: number) => void
   /**
    * Whether the content is still being requested. Once it is not, missing content shows a
    * message instead of the spinner. Without it, the spinner shows while the content is missing.
@@ -54,10 +56,17 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
   const { openLightbox } = useLightboxControls()
 
   // Use custom hooks for WebView management
-  const { entryInWebview, isLoading: isContentMissing } = useWebViewEntry(props)
+  const { entryInWebview, isLoading: isContentMissing } = useWebViewEntry({
+    ...props,
+    getViewportTop: props.getViewportTop,
+  })
   const isLoading = isContentMissing && props.isContentPending !== false
   const { handleModeSwitch, mode } = useWebViewMode()
   const externalUrl = useEntryExternalUrl(props.entryId)
+  const initialLayoutSentRef = React.useRef(false)
+  useEffect(() => {
+    initialLayoutSentRef.current = false
+  }, [props.entryId, mode])
 
   const entryInWebviewRef = useRefValue(entryInWebview)
   // On Android the initial layout can precede the bundled renderer's JS bridge.
@@ -160,15 +169,19 @@ export function EntryContentWebView(props: EntryContentWebViewProps) {
           key={`${mode}-${props.entryId}`}
           style={{ width: "100%", height: contentHeight, transform: [{ translateY: 0 }] }}
           onLayout={() => {
-            WebViewManager.setEntry(entryInWebview)
+            if (initialLayoutSentRef.current) return
+            initialLayoutSentRef.current = true
+            WebViewManager.setEntry(entryInWebviewRef.current)
           }}
         >
           <NativeWebView
             style={styles.webView}
             onRendererReady={Platform.OS === "android" ? resendEntry : undefined}
             onContentHeightChange={(e) => {
-              setContentHeight(e.nativeEvent.height)
+              const nextHeight = e.nativeEvent.height
+              setContentHeight((prev) => (Math.abs(prev - nextHeight) < 1 ? prev : nextHeight))
             }}
+            onScrollDelta={props.onScrollDelta ? (e) => props.onScrollDelta?.(e.deltaY) : undefined}
             onSeekAudio={handleSeekAudio}
           />
         </View>
