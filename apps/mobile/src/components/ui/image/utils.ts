@@ -22,6 +22,11 @@ import {
   resolveSelfhostProtectedMediaUrl,
   runWithSelfhostProtectedMediaFile,
 } from "@/src/lib/selfhost-media"
+import {
+  ensureSelfhostTempMediaStartupCleanup,
+  markSelfhostTempMediaActive,
+  unmarkSelfhostTempMediaActive,
+} from "@/src/lib/selfhost-media-cache-cleanup"
 import { selfhostQAFetch, selfhostQANativeHeader, selfhostQAScheme } from "@/src/lib/selfhost-qa"
 import { toast } from "@/src/lib/toast"
 
@@ -152,6 +157,25 @@ const writeCacheTempFile = async (filename: string, base64: string): Promise<str
   return filePath
 }
 
+const writeProtectedCacheTempFile = async (filename: string, base64: string): Promise<string> => {
+  await ensureSelfhostTempMediaStartupCleanup()
+  markSelfhostTempMediaActive(filename)
+  try {
+    return await writeCacheTempFile(filename, base64)
+  } catch (error) {
+    unmarkSelfhostTempMediaActive(filename)
+    throw error
+  }
+}
+
+const deleteProtectedCacheTempFile = async (filePath: string): Promise<void> => {
+  try {
+    await deleteCacheTempFile(filePath)
+  } finally {
+    unmarkSelfhostTempMediaActive(filePath)
+  }
+}
+
 const createTempFile = async (base64: string, filename: string) => {
   const filePath = await writeCacheTempFile(filename, base64)
   return {
@@ -190,8 +214,8 @@ async function shareAvailableImage(uri: string) {
       getCookie,
       nativeHeader: selfhostQANativeHeader,
       expoOrigin: `${selfhostQAScheme}://`,
-      writeTempFile: writeCacheTempFile,
-      deleteTempFile: deleteCacheTempFile,
+      writeTempFile: writeProtectedCacheTempFile,
+      deleteTempFile: deleteProtectedCacheTempFile,
       action: async ({ filePath, mimeType }) => {
         await Sharing.shareAsync(filePath, {
           mimeType,
@@ -227,8 +251,8 @@ export const saveImageToMediaLibrary = async ({ uri }: { uri: string }) => {
       getCookie,
       nativeHeader: selfhostQANativeHeader,
       expoOrigin: `${selfhostQAScheme}://`,
-      writeTempFile: writeCacheTempFile,
-      deleteTempFile: deleteCacheTempFile,
+      writeTempFile: writeProtectedCacheTempFile,
+      deleteTempFile: deleteProtectedCacheTempFile,
       action: async ({ filePath }) => {
         await Asset.create(filePath)
       },

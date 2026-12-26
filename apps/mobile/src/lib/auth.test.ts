@@ -27,6 +27,9 @@ const mocks = vi.hoisted(() => {
     reloadApp: vi.fn(async (_reason: string) => {}),
     invalidateSessionUser: vi.fn(),
     anotherAccountHandler: null as (() => void) | null,
+    selfhostQAOrigin: null as string | null,
+    ensureSelfhostTempMediaStartupCleanup: vi.fn(async () => {}),
+    cleanupSelfhostTempMediaFiles: vi.fn(async () => {}),
   }
 })
 
@@ -68,7 +71,15 @@ vi.mock("./native/user-agent", () => ({ getUserAgent: async () => "Folo" }))
 vi.mock("./navigation/Navigation", () => ({
   Navigation: { rootNavigation: { popToRoot: vi.fn() } },
 }))
-vi.mock("./selfhost-qa", () => ({ selfhostQAOrigin: null }))
+vi.mock("./selfhost-media-cache-cleanup", () => ({
+  ensureSelfhostTempMediaStartupCleanup: mocks.ensureSelfhostTempMediaStartupCleanup,
+  cleanupSelfhostTempMediaFiles: mocks.cleanupSelfhostTempMediaFiles,
+}))
+vi.mock("./selfhost-qa", () => ({
+  get selfhostQAOrigin() {
+    return mocks.selfhostQAOrigin
+  },
+}))
 
 vi.mock("./proxy-env", () => ({
   getEnvProfile: () => "local",
@@ -117,6 +128,8 @@ describe("signOut", () => {
     mocks.resetQueries.mockClear()
     mocks.reloadApp.mockReset().mockResolvedValue(undefined)
     mocks.invalidateSessionUser.mockClear()
+    mocks.selfhostQAOrigin = null
+    mocks.cleanupSelfhostTempMediaFiles.mockReset().mockResolvedValue(undefined)
   })
 
   it("reloads without loading the signed-out session's queries again", async () => {
@@ -219,6 +232,27 @@ describe("signOut", () => {
       expect(mocks.reloadApp).toHaveBeenCalledWith("Signed in to another account")
     } finally {
       unsubscribe()
+    }
+  })
+
+  it("runs selfhost temp media cleanup before reload only in selfhost QA mode", async () => {
+    await signOut()
+    expect(mocks.cleanupSelfhostTempMediaFiles).not.toHaveBeenCalled()
+
+    const order: string[] = []
+    mocks.selfhostQAOrigin = "https://reader.example.org"
+    mocks.cleanupSelfhostTempMediaFiles.mockImplementationOnce(async () => {
+      order.push("cleanup")
+    })
+    mocks.reloadApp.mockImplementationOnce(async () => {
+      order.push("reload")
+    })
+    try {
+      await signOut()
+      expect(mocks.cleanupSelfhostTempMediaFiles).toHaveBeenCalledTimes(1)
+      expect(order).toEqual(["cleanup", "reload"])
+    } finally {
+      mocks.selfhostQAOrigin = null
     }
   })
 })

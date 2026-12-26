@@ -7,7 +7,7 @@ export { selfhostQAOrigin }
 export const selfhostQAScheme = "folo-selfhost-qa"
 export const selfhostQANativeHeader = "android-reader-v1"
 
-export type QAOriginProbeError = "invalid" | "incompatible" | "network"
+export type QAOriginProbeError = "invalid" | "incompatible" | "unavailable" | "network"
 
 export type QAOriginProbeResult =
   { ok: true; origin: string } | { ok: false; error: QAOriginProbeError }
@@ -46,14 +46,21 @@ export async function checkQAOrigin(input: string): Promise<QAOriginProbeResult>
       redirect: "manual",
       signal: AbortSignal.timeout(10000),
     })
+    const isSameOriginUnredirected =
+      !response.redirected && isExpectedOriginUrl(response.url, origin)
     const isCompatible =
       response.status === 401 &&
-      !response.redirected &&
-      isExpectedOriginUrl(response.url, origin) &&
+      isSameOriginUnredirected &&
       response.headers.get("x-folo-native") === selfhostQANativeHeader
+    const isTemporarilyUnavailable =
+      isSameOriginUnredirected &&
+      (response.status === 429 || (response.status >= 500 && response.status < 600))
     disposeResponseBody(response)
     if (isCompatible) {
       return { ok: true, origin }
+    }
+    if (isTemporarilyUnavailable) {
+      return { ok: false, error: "unavailable" }
     }
     return { ok: false, error: "incompatible" }
   } catch {

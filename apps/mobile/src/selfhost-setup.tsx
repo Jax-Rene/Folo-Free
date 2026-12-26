@@ -45,6 +45,7 @@ const labels: Record<"en" | "zh" | "ja", SetupCopy> = {
     errors: {
       invalid: "Use https:// and the server name only. Remove paths, queries and credentials.",
       incompatible: "No compatible Folo reader service was found at this address.",
+      unavailable: "The reader server is temporarily unavailable. Please try again later.",
       network: "Couldn’t connect to the reader. Check your network and try again.",
     },
   },
@@ -58,6 +59,7 @@ const labels: Record<"en" | "zh" | "ja", SetupCopy> = {
     errors: {
       invalid: "请使用 https:// 开头的站点地址，去掉路径、参数和账号密码。",
       incompatible: "该地址未提供兼容的 Folo 原生阅读器服务，请确认服务端已启用并更新。",
+      unavailable: "阅读器服务暂时不可用，请稍后重试。",
       network: "无法连接阅读器，请检查网络后重试。",
     },
   },
@@ -72,6 +74,7 @@ const labels: Record<"en" | "zh" | "ja", SetupCopy> = {
       invalid: "https:// で始まるサーバー名のみを入力してください。",
       incompatible:
         "このアドレスでは互換性のある Folo ネイティブリーダーサービスが見つかりませんでした。",
+      unavailable: "リーダーサーバーが一時的に利用できません。しばらくしてから再度お試しください。",
       network: "リーダーに接続できませんでした。ネットワークを確認して再度お試しください。",
     },
   },

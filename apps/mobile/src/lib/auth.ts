@@ -31,11 +31,18 @@ import { unregisterPushToken } from "./push-token"
 import { queryClient } from "./query-client"
 import { reloadApp } from "./reload-app"
 import { safeSecureStore, SecureStoreLockedError } from "./secure-store"
+import {
+  cleanupSelfhostTempMediaFiles,
+  ensureSelfhostTempMediaStartupCleanup,
+} from "./selfhost-media-cache-cleanup"
 import { selfhostQAFetch, selfhostQAOrigin, selfhostQAScheme } from "./selfhost-qa"
 import type { SocialSignInResult } from "./social-auth"
 import { buildAuthorizationProxyURL, parseSocialAuthCallbackURL } from "./social-auth"
 
 const storagePrefix = selfhostQAOrigin ? "follow_selfhost_qa_auth" : "follow_auth"
+if (selfhostQAOrigin) {
+  void ensureSelfhostTempMediaStartupCleanup()
+}
 export const cookieKey = `${storagePrefix}_cookie`
 export const sessionTokenKey = "__Secure-better-auth.session_token"
 const sessionDataKey = `${storagePrefix}_session_data`
@@ -378,6 +385,9 @@ const clearAuthStorage = async () => {
   await Promise.all(keys.map((key) => safeSecureStore.removeItemAsync(key)))
   clearCachedCookieHeader()
   notifyAuthClearListeners()
+  if (selfhostQAOrigin) {
+    await cleanupSelfhostTempMediaFiles()
+  }
 }
 
 /** Reload with an empty local database; the app then starts over for the current session. */
@@ -422,6 +432,12 @@ onLocalDataOfAnotherAccount(() => {
   clearCachedCookieHeader()
   notifyAuthClearListeners()
   Navigation.rootNavigation.popToRoot()
+  if (selfhostQAOrigin) {
+    void cleanupSelfhostTempMediaFiles().finally(() => {
+      void resetLocalData("Signed in to another account")
+    })
+    return
+  }
   void resetLocalData("Signed in to another account")
 })
 
