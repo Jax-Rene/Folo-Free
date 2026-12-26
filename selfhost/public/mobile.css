@@ -69,18 +69,32 @@ button:disabled,
 select:disabled {
   opacity: 0.6;
 }
-a:focus-visible,
-button:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--accent);
+/* Fallback focus ring for WebViews without :focus-visible */
+a:focus,
+button:focus,
+select:focus {
+  outline: 2px solid transparent;
   outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--accent);
+}
+@supports selector(:focus-visible) {
+  a:focus:not(:focus-visible),
+  button:focus:not(:focus-visible),
+  select:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
 }
 main,
 article,
 dialog header {
   margin: auto;
-  width: min(100%, 700px);
-  padding: 0 18px calc(32px + env(safe-area-inset-bottom));
+  width: 100%;
+  max-width: 700px;
+  padding: 0 18px 32px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
 }
 header,
 nav,
@@ -88,19 +102,26 @@ nav,
 .brand {
   display: flex;
   align-items: center;
-  gap: 14px;
 }
 header,
 dialog header {
   position: sticky;
   top: 0;
   flex-wrap: wrap;
-  gap: 6px 12px;
   background: var(--paper);
-  padding-top: calc(8px + env(safe-area-inset-top));
-  padding-bottom: 8px;
+  padding-top: 5px;
+  padding-top: calc(5px + env(safe-area-inset-top));
+  padding-bottom: 5px;
   z-index: 1;
   border-bottom: 1px solid var(--line);
+}
+header > * {
+  margin-top: 3px;
+  margin-bottom: 3px;
+  margin-right: 12px;
+}
+header > :last-child {
+  margin-right: 0;
 }
 header a,
 header button {
@@ -110,16 +131,34 @@ dialog header button {
   padding: 0 8px;
   border-radius: 10px;
 }
-.brand,
+header > .brand,
 #back {
   margin-right: auto;
+  padding-right: 12px;
   font-size: 1.1875rem;
   font-weight: 750;
-  gap: 8px;
+  flex-shrink: 0;
+}
+.brand img {
+  margin-right: 8px;
   flex-shrink: 0;
 }
 #back {
   padding-left: 0;
+}
+dialog header {
+  justify-content: flex-end;
+}
+#read {
+  margin-right: 0;
+}
+/* Reserve the wider saved label width so toggling favorite never reflows the header */
+#save {
+  margin-left: 12px;
+  min-width: calc(4.75em + 16px);
+  min-width: min(100%, calc(4.75em + 16px));
+  max-width: 100%;
+  text-align: center;
 }
 .manage {
   display: flex;
@@ -133,9 +172,15 @@ article a {
 }
 nav {
   flex-wrap: wrap;
-  gap: 6px 4px;
-  padding: 8px 0;
+  padding: 5px 0;
   border-bottom: 1px solid var(--line);
+}
+nav > * {
+  margin-top: 3px;
+  margin-bottom: 3px;
+}
+nav button {
+  margin-right: 4px;
 }
 nav button,
 .actions button {
@@ -155,6 +200,8 @@ button[aria-pressed="true"],
 select {
   min-width: 0;
   flex: 0 1 auto;
+  /* Prevent long source labels from overflowing narrow WebViews without min() */
+  max-width: 100%;
   max-width: min(100%, 11em);
   margin-left: auto;
   text-overflow: ellipsis;
@@ -198,6 +245,7 @@ small,
   border-bottom: 1px solid var(--line);
   padding: 16px 0;
   text-align: left;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
 }
 .meta,
@@ -266,7 +314,15 @@ article {
   padding-top: 18px;
   font-size: 1.0625rem;
   line-height: 1.8;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
+}
+#byline {
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+#byline .byline-date {
+  white-space: nowrap;
 }
 h1 {
   font-size: 1.5rem;
@@ -275,8 +331,10 @@ h1 {
 }
 .actions {
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 14px;
+  margin: 0 0 6px;
+}
+.actions button {
+  margin: 0 8px 8px 0;
 }
 .actions button[data-ai][aria-pressed="true"] {
   background: var(--accent);
@@ -287,8 +345,7 @@ h1 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  margin-left: auto;
+  margin: 0 0 8px auto;
   padding: 0 10px;
   color: var(--sub);
   background: transparent;
@@ -297,6 +354,7 @@ h1 {
 }
 .actions .settings-toggle svg {
   flex-shrink: 0;
+  margin-right: 5px;
 }
 .actions .settings-toggle[aria-expanded="true"] {
   color: var(--accent);
@@ -319,7 +377,6 @@ h1 {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 2px 12px;
 }
 .ai-field + .ai-field {
   border-top: 1px solid var(--line);
@@ -329,12 +386,13 @@ h1 {
   font-size: 0.8125rem;
   font-weight: 500;
   padding: 4px 0;
+  margin: 1px 12px 1px 0;
 }
 .ai-field select {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  margin-left: 0;
+  margin: 1px 0;
   padding: 0 4px;
   color: var(--ink);
   font-size: 0.875rem;

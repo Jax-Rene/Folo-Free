@@ -1,11 +1,19 @@
 const $ = (selector) => document.querySelector(selector)
 const statusBox = $("output")
 async function api(path, method = "GET", body) {
-  const response = await fetch(path, {
+  const options = {
     method,
+    credentials: "same-origin",
+    // Old WebViews otherwise send a null Origin on writes. Never forward a page path.
+    mode: "same-origin",
+    referrerPolicy: "same-origin",
+    referrer: `${window.location.origin}/`,
     headers: { "Content-Type": typeof body === "string" ? "application/xml" : "application/json" },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  })
+  }
+  if (body !== undefined) {
+    options.body = typeof body === "string" ? body : JSON.stringify(body)
+  }
+  const response = await fetch(path, options)
   const result = await response.json()
   if (response.status === 401 && !$("#login")) window.location.replace("/login")
   if (!response.ok)
@@ -27,7 +35,7 @@ async function task(action) {
   try {
     statusBox.textContent = (await action()) || ""
   } catch (e) {
-    statusBox.textContent = e.message
+    statusBox.textContent = (e && e.message) || "操作失败，请重试。"
   } finally {
     buttons.forEach((b) => (b.disabled = false))
   }
@@ -42,6 +50,30 @@ function element(tag, value) {
   const el = document.createElement(tag)
   el.textContent = value
   return el
+}
+function setChildren(parent, nodes) {
+  while (parent.firstChild) parent.removeChild(parent.firstChild)
+  if (nodes) {
+    for (const node of nodes) parent.appendChild(node)
+  }
+}
+const fileReadError = "读取 OPML 文件失败，请重试。"
+async function readFileText(file) {
+  try {
+    if (typeof file.text === "function") {
+      const text = await file.text()
+      return typeof text === "string" ? text : ""
+    }
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "")
+      reader.onerror = () => reject(reader.error)
+      reader.onabort = () => reject(reader.error)
+      reader.readAsText(file, "utf-8")
+    })
+  } catch (cause) {
+    throw new Error(fileReadError, { cause })
+  }
 }
 if ($("#login")) {
   submit("#login", async () => {
@@ -62,15 +94,14 @@ if ($("#login")) {
     const active = Array.isArray(providers)
       ? providers.find((item) => item.id === provider)
       : undefined
-    const label = active?.label || "AI"
+    const label = (active && active.label) || "AI"
     $("#ai").textContent = `${label} · ${configured ? model : "未配置密钥"}`
     $("#count").textContent = `我的订阅  ·  ${feeds.length}`
-    $("#groups").replaceChildren(
-      ...[...new Set(feeds.map((f) => f.category).filter(Boolean))].map((g) =>
-        element("option", g),
-      ),
+    setChildren(
+      $("#groups"),
+      [...new Set(feeds.map((f) => f.category).filter(Boolean))].map((g) => element("option", g)),
     )
-    $("#feeds").replaceChildren()
+    setChildren($("#feeds"))
     if (!feeds.length) {
       const placeholder = element("div", "添加第一个订阅，或从其他阅读器导入 OPML 文件。")
       placeholder.className = "row"
@@ -138,7 +169,8 @@ if ($("#login")) {
       if (!file) return
       $("#file").value = ""
       if (file.size > 2097152) throw new Error("OPML 文件不能超过 2 MiB。")
-      const r = await api("/subscriptions/import", "POST", await file.text())
+      const opml = await readFileText(file)
+      const r = await api("/subscriptions/import", "POST", opml)
       await render()
       return `导入 ${r.successfulItems.length} 个，跳过重复 ${r.conflictItems.length} 个，失败 ${
         r.parsedErrorItems.length

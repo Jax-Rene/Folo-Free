@@ -276,37 +276,195 @@ try {
     await expect(mobile.locator("#content span[lang]")).toHaveCount(0)
     await expect(mobile.locator("#translation")).toBeEnabled()
     await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
-    // Verify narrow 320px viewport with enlarged text has no horizontal overflow.
+    // Verify narrow 320px viewport with enlarged text has no horizontal overflow
+    // and keeps dialog header controls stable across favorite toggles.
     await mobile.setViewportSize({ width: 320, height: 640 })
     await mobile.evaluate(() => {
       document.documentElement.style.fontSize = "150%"
     })
-    const narrowOverflow = await mobile.evaluate(() => {
+    const headerState = () =>
+      mobile.evaluate(() => {
+        const dialog = document.querySelector("dialog")
+        const rect = (selector) => {
+          const el = document.querySelector(selector)
+          const r = el.getBoundingClientRect()
+          return {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+            clipped: el.scrollWidth > el.clientWidth + 1,
+          }
+        }
+        return {
+          overflow:
+            document.documentElement.scrollWidth > window.innerWidth ||
+            dialog.scrollWidth > dialog.clientWidth,
+          back: rect("#back"),
+          read: rect("#read"),
+          save: rect("#save"),
+        }
+      })
+    const assertSameBox = (a, b) => {
+      for (const key of ["x", "y", "width", "height"]) {
+        assert.ok(Math.abs(a[key] - b[key]) < 1, `${key} shifted: ${a[key]} -> ${b[key]}`)
+      }
+    }
+    const readBtn = mobile.locator("#read")
+    const saveBtn = mobile.locator("#save")
+    const byline = mobile.locator("#byline")
+    const assertCleanByline = async (expected) => {
+      await expect(byline).not.toContainText(/[★☆]|收藏/)
+      await expect(byline).toHaveText(/^[^·]+ · \d+月\d+日$/)
+      if (expected) await expect(byline).toHaveText(expected)
+    }
+    await assertCleanByline()
+    const bylineText = (await byline.textContent()).trim()
+    assert.ok(sources.some(([, , , title]) => bylineText.startsWith(`${title} · `)))
+    await expect(readBtn).toHaveText("标为未读")
+    if ((await saveBtn.getAttribute("aria-pressed")) !== "true") {
+      await saveBtn.click()
+      await expect(saveBtn).toHaveAttribute("aria-pressed", "true")
+      await assertCleanByline(bylineText)
+    }
+    await saveBtn.click()
+    await expect(saveBtn).toHaveAttribute("aria-pressed", "false")
+    await expect(saveBtn).toHaveText("☆ 收藏")
+    await expect(readBtn).toHaveText("标为未读")
+    await assertCleanByline(bylineText)
+    const unsavedHeader = await headerState()
+    assert.equal(unsavedHeader.overflow, false)
+    for (const btn of [unsavedHeader.back, unsavedHeader.read, unsavedHeader.save]) {
+      assert.ok(btn.width >= 44 && btn.height >= 44 && !btn.clipped)
+    }
+    await saveBtn.click()
+    await expect(saveBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(saveBtn).toHaveText("★ 已收藏")
+    await expect(readBtn).toHaveText("标为未读")
+    await assertCleanByline(bylineText)
+    const savedHeader = await headerState()
+    assert.equal(savedHeader.overflow, false)
+    for (const btn of [savedHeader.back, savedHeader.read, savedHeader.save]) {
+      assert.ok(btn.width >= 44 && btn.height >= 44 && !btn.clipped)
+    }
+    assertSameBox(unsavedHeader.save, savedHeader.save)
+    assertSameBox(unsavedHeader.read, savedHeader.read)
+    assertSameBox(unsavedHeader.back, savedHeader.back)
+    // Verify byline date stays grouped with its separator when wrapping and long sources break cleanly.
+    const bylineWrap = await mobile.evaluate(() => {
+      const root = document.documentElement
+      const prevSize = root.style.fontSize
       const dialog = document.querySelector("dialog")
-      return (
-        document.documentElement.scrollWidth > window.innerWidth ||
-        dialog.scrollWidth > dialog.clientWidth
-      )
+      const byline = document.querySelector("#byline")
+      const dateSpan = byline.querySelector(".byline-date")
+      const titleNode = byline.firstChild
+      const prevTitle = titleNode.textContent
+      const measure = (title) => {
+        titleNode.textContent = `${title} `
+        const bylineRect = byline.getBoundingClientRect()
+        const dateRect = dateSpan.getBoundingClientRect()
+        return {
+          dateLines: dateSpan.getClientRects().length,
+          dateText: dateSpan.textContent,
+          bylineTop: bylineRect.top,
+          dateTop: dateRect.top,
+          dateRight: dateRect.right,
+          bylineRight: bylineRect.right,
+          overflow: root.scrollWidth > window.innerWidth || dialog.scrollWidth > dialog.clientWidth,
+        }
+      }
+      root.style.fontSize = "200%"
+      try {
+        return {
+          wrapped: measure("Slow Sunday Note"),
+          longSource: measure("VeryLongSubscriptionSourceTitleWithoutAnySpaces1234567890"),
+        }
+      } finally {
+        titleNode.textContent = prevTitle
+        root.style.fontSize = prevSize
+      }
     })
-    assert.equal(narrowOverflow, false)
+    for (const sample of [bylineWrap.wrapped, bylineWrap.longSource]) {
+      assert.equal(sample.dateLines, 1)
+      assert.match(sample.dateText, /^· \d+月\d+日$/)
+      assert.ok(sample.dateTop > sample.bylineTop + 5)
+      assert.ok(sample.dateRight <= sample.bylineRight + 1)
+      assert.equal(sample.overflow, false)
+    }
     await mobile.evaluate(() => {
       document.documentElement.style.fontSize = ""
     })
     await mobile.setViewportSize({ width: 390, height: 844 })
-    // Verify favorite toggle and Back navigation restore the list cleanly.
-    const saveBtn = mobile.locator("#save")
-    if ((await saveBtn.getAttribute("aria-pressed")) === "true") {
-      await saveBtn.click()
-      await expect(saveBtn).toHaveAttribute("aria-pressed", "false")
-    }
-    await saveBtn.click()
-    await expect(saveBtn).toHaveAttribute("aria-pressed", "true")
-    await expect(saveBtn).toContainText("已收藏")
+    const restoredHeader = await headerState()
+    assert.equal(restoredHeader.overflow, false)
+    assert.ok(Math.abs(restoredHeader.read.y - restoredHeader.back.y) <= 4)
+    assert.ok(Math.abs(restoredHeader.save.y - restoredHeader.back.y) <= 4)
+    assert.ok(restoredHeader.back.x < restoredHeader.read.x)
+    assert.ok(restoredHeader.read.x + restoredHeader.read.width <= restoredHeader.save.x)
     await mobile.locator("#back").click()
     await expect(mobile.locator("dialog")).toBeHidden()
     await expect(mobile.locator("body")).not.toHaveClass(/article-open/)
     await expect(mobile.locator("main")).toBeVisible()
-    await expect(mobile.locator(".item").first()).toContainText("已收藏")
+    await expect(mobile.locator(".item").first().locator(".meta")).toHaveText(
+      `★ 已收藏 · ${bylineText}`,
+    )
+    // Verify long #source option respects 11em at normal width and never overflows at 320px 200% (including without min()).
+    assert.match(
+      readFileSync(join(import.meta.dirname, "../public/mobile.css"), "utf8"),
+      /max-width:\s*100%;\s*max-width:\s*min\(100%,\s*11em\);/,
+    )
+    const measureLongSource = () =>
+      mobile.evaluate(() => {
+        const nav = document.querySelector("nav")
+        const sel = document.querySelector("#source")
+        const option = new Option(
+          "超长分类 / VeryLongSubscriptionSourceNameWithoutSpacesOrBreaks1234567890",
+          "__long__",
+        )
+        const prevValue = sel.value
+        const prevMaxWidth = sel.style.maxWidth
+        sel.add(option)
+        sel.value = option.value
+        const snapshot = () => {
+          const navRect = nav.getBoundingClientRect()
+          const selRect = sel.getBoundingClientRect()
+          return {
+            width: selRect.width,
+            navWidth: navRect.width,
+            right: selRect.right,
+            navRight: navRect.right,
+            fontSize: Number.parseFloat(getComputedStyle(sel).fontSize),
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+          }
+        }
+        try {
+          const modern = snapshot()
+          sel.style.maxWidth = "100%"
+          const fallback = snapshot()
+          return { modern, fallback }
+        } finally {
+          sel.style.maxWidth = prevMaxWidth
+          option.remove()
+          sel.value = prevValue
+        }
+      })
+    const normalSource = await measureLongSource()
+    assert.equal(normalSource.modern.overflow, false)
+    assert.ok(normalSource.modern.width <= normalSource.modern.fontSize * 11 + 2)
+    await mobile.setViewportSize({ width: 320, height: 640 })
+    await mobile.evaluate(() => {
+      document.documentElement.style.fontSize = "200%"
+    })
+    const narrowSource = await measureLongSource()
+    for (const sample of [narrowSource.modern, narrowSource.fallback]) {
+      assert.equal(sample.overflow, false)
+      assert.ok(sample.width <= sample.navWidth + 1)
+      assert.ok(sample.right <= sample.navRight + 1)
+    }
+    await mobile.evaluate(() => {
+      document.documentElement.style.fontSize = ""
+    })
+    await mobile.setViewportSize({ width: 390, height: 844 })
     // Verify opening another article collapses settings while keeping saved language choices.
     await mobile.locator(".item").nth(1).click()
     await expect(mobile.locator("dialog")).toBeVisible()
@@ -327,6 +485,95 @@ try {
   await page.goto(origin)
   await expect(page.locator("#password")).toBeVisible()
   console.log("PASS reload + starred + logout")
+  if (!captures) {
+    // Use a fresh session and remove APIs missing from older Android WebViews.
+    const legacy = await browser.newPage({
+      userAgent: "Mozilla/5.0 (Linux; Android 9; wv) AppleWebKit/537.36 Chrome/66.0 Mobile",
+      viewport: { width: 360, height: 640 },
+    })
+    legacy.setDefaultTimeout(10000)
+    legacy.on("pageerror", (e) => errors.push(e.message))
+    await legacy.addInitScript(() => {
+      delete Element.prototype.replaceChildren
+      delete Array.prototype.at
+      delete Blob.prototype.text
+      delete window.AbortController
+    })
+    const writes = []
+    let importRequests = 0
+    const recordOrigin = (req) => {
+      const path = new URL(req.url, origin).pathname
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        writes.push({
+          method: req.method,
+          path,
+          origin: req.headers.origin,
+          referer: req.headers.referer,
+        })
+      }
+      if (req.method === "POST" && path === "/subscriptions/import") importRequests++
+    }
+    server.on("request", recordOrigin)
+    try {
+      await legacy.goto(origin)
+      await legacy.locator("#password").fill(password)
+      await legacy.locator("#login button").click()
+      await legacy.locator(".item").first().waitFor()
+      await expect(legacy.locator("#status")).toBeEmpty()
+      await legacy.locator(".item").first().click()
+      await legacy.locator("[data-ai=translation]").click()
+      await expect(legacy.locator("#translated-title")).not.toBeEmpty()
+      const legacySave = legacy.locator("#save")
+      await expect(legacySave).toBeEnabled()
+      const wasSaved = (await legacySave.getAttribute("aria-pressed")) === "true"
+      await legacySave.click()
+      await expect(legacySave).toHaveAttribute("aria-pressed", String(!wasSaved))
+      await legacySave.click()
+      await expect(legacySave).toHaveAttribute("aria-pressed", String(wasSaved))
+      await legacy.locator("#back").click()
+      await legacy.locator(".manage").click()
+      await expect(legacy.locator("#feeds .row")).toHaveCount(4)
+      await expect(legacy.locator("#import")).toBeEnabled()
+      await legacy.evaluate(() => {
+        const readAsText = FileReader.prototype.readAsText
+        FileReader.prototype.readAsText = function failOnce() {
+          FileReader.prototype.readAsText = readAsText
+          Object.defineProperty(this, "error", {
+            configurable: true,
+            value: new DOMException("The requested file could not be read", "NotReadableError"),
+          })
+          setTimeout(() => {
+            if (typeof this.onerror === "function") this.onerror(new ProgressEvent("error"))
+          }, 0)
+        }
+      })
+      await legacy.locator("#file").setInputFiles({
+        name: "feeds.opml",
+        mimeType: "application/xml",
+        buffer: Buffer.from(opml),
+      })
+      await expect(legacy.locator("output")).toHaveText("读取 OPML 文件失败，请重试。")
+      await expect(legacy.locator("#import")).toBeEnabled()
+      assert.equal(importRequests, 0)
+      await legacy.locator("#file").setInputFiles({
+        name: "feeds.opml",
+        mimeType: "application/xml",
+        buffer: Buffer.from(opml),
+      })
+      await expect(legacy.locator("output")).toContainText("跳过重复 4")
+      assert.equal(importRequests, 1)
+      await legacy.locator("#logout").click()
+      await expect(legacy.locator("#password")).toBeVisible()
+      assert.ok(writes.length >= 5)
+      assert.ok(writes.some((w) => w.method === "POST" && w.path === "/collections"))
+      assert.ok(writes.some((w) => w.method === "DELETE" && w.path === "/collections"))
+      for (const w of writes) assert.deepEqual([w.origin, w.referer], [origin, `${origin}/`])
+    } finally {
+      server.off("request", recordOrigin)
+      await legacy.close()
+    }
+    console.log("PASS legacy WebView APIs + login origin + reader + OPML fallback")
+  }
   assert.deepEqual(errors, [])
   assert.deepEqual(unexpected, [])
   assert.equal(external.size, 0)

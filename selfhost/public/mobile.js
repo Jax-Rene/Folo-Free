@@ -20,13 +20,47 @@ let aiRequest
 let translationAbort
 let translationState
 const translationChunkSize = 6
+function setChildren(parent, nodes) {
+  while (parent.firstChild) parent.removeChild(parent.firstChild)
+  if (nodes) {
+    for (const node of nodes) parent.appendChild(node)
+  }
+}
+function createAbortHandle() {
+  if (typeof AbortController === "function") {
+    const controller = new AbortController()
+    return {
+      signal: controller.signal,
+      isAborted: () => controller.signal.aborted,
+      abort: () => controller.abort(),
+    }
+  }
+  let aborted = false
+  return {
+    signal: undefined,
+    isAborted: () => aborted,
+    abort: () => {
+      aborted = true
+    },
+  }
+}
+function selectedProvider() {
+  const providerSelect = $("#provider")
+  return (providerSelect && providerSelect.value) || undefined
+}
 async function request(path, method = "GET", body, signal) {
-  const res = await fetch(path, {
+  const options = {
     method,
+    credentials: "same-origin",
+    // Old WebViews otherwise send a null Origin on writes. Never forward a page path.
+    mode: "same-origin",
+    referrerPolicy: "same-origin",
+    referrer: `${window.location.origin}/`,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  })
+  }
+  if (body !== undefined) options.body = JSON.stringify(body)
+  if (signal) options.signal = signal
+  const res = await fetch(path, options)
   if (res.status === 401) {
     window.location.replace("/login")
     throw new Error("登录已过期，请重新登录。")
@@ -35,18 +69,13 @@ async function request(path, method = "GET", body, signal) {
     if (res.status === 503) {
       throw new Error("未配置 AI 密钥，请先在服务端设置。")
     }
-    let detail = ""
-    try {
-      const errJson = await res.json()
-      if (errJson && typeof errJson.message === "string") detail = errJson.message.trim()
-    } catch {
-      /* ignore */
-    }
+    const error = await res.json().catch(() => null)
+    let detail = error && typeof error.message === "string" ? error.message.trim() : ""
     if (detail.length > 100) detail = `${detail.slice(0, 100)}…`
     throw new Error(detail ? `请求失败：${detail}` : "请求失败，请重试。")
   }
   const json = await res.json()
-  return json.data ?? json
+  return json.data !== undefined && json.data !== null ? json.data : json
 }
 function errorText(e) {
   if (e && e.name === "TypeError") return "网络连接失败，请稍后重试。"
@@ -64,13 +93,11 @@ function setSettingsOpen(open) {
   settingsToggle.setAttribute("aria-expanded", String(open))
 }
 settingsToggle.onclick = () => setSettingsOpen(settingsPanel.hidden)
+function formatDate(publishedAt) {
+  return new Date(publishedAt).toLocaleDateString("zh-CN", { month: "short", day: "numeric" })
+}
 function meta(row) {
-  const date = new Date(row.entries.publishedAt)
-  return [
-    row.feeds.title,
-    date.toLocaleDateString("zh-CN", { month: "short", day: "numeric" }),
-    row.collections && "★ 已收藏",
-  ]
+  return [row.collections && "★ 已收藏", row.feeds.title, formatDate(row.entries.publishedAt)]
     .filter(Boolean)
     .join(" · ")
 }
@@ -79,6 +106,18 @@ function element(tag, text, cls) {
   el.textContent = text
   if (cls) el.className = cls
   return el
+}
+function renderByline(item) {
+  const byline = $("#byline")
+  const title = item.feeds.title
+  const date = formatDate(item.entries.publishedAt)
+  setChildren(byline)
+  if (title) {
+    byline.appendChild(document.createTextNode(`${title} `))
+    byline.appendChild(element("span", `· ${date}`, "byline-date"))
+  } else {
+    byline.appendChild(element("span", date, "byline-date"))
+  }
 }
 function nextMutation(id, field) {
   const key = `${field}:${id}`
@@ -105,7 +144,7 @@ function syncListEntry(id, patch, { focus = false } = {}) {
   if (!entry || !entry.button.isConnected) return
   if ("read" in patch) entry.row.read = patch.read
   if ("collections" in patch) entry.row.collections = patch.collections
-  const active = current?.item.entries.id === id
+  const active = Boolean(current && current.item.entries.id === id)
   if (!active && !entry.button.disabled && shouldHideRow(entry.row)) {
     entry.button.remove()
     listRows.delete(id)
@@ -147,7 +186,7 @@ function render(row) {
       button.disabled = false
       target = { item, button }
       current = target
-      $("#byline").textContent = meta(item)
+      renderByline(item)
       $("h1").textContent = item.entries.title
       // Only the server-sanitized feed body is HTML. Other fields use textContent.
       $("#content").innerHTML = item.entries.content
@@ -174,7 +213,8 @@ function render(row) {
       if (!target) {
         button.disabled = false
         // Re-check row visibility if an in-flight read/save settled while reopen was pending.
-        if (button.isConnected && listRows.get(row.entries.id)?.button === button) {
+        const existing = listRows.get(row.entries.id)
+        if (button.isConnected && existing && existing.button === button) {
           syncListEntry(row.entries.id, {})
         }
       }
@@ -187,7 +227,7 @@ async function load(append = false) {
   if (!append) {
     cursor = undefined
     listRows.clear()
-    list.replaceChildren()
+    setChildren(list)
   }
   $("#more").hidden = true
   statusBox.textContent = "正在读取…"
@@ -198,7 +238,9 @@ async function load(append = false) {
   if (version !== generation) return
   list.append(...rows.map(render))
   statusBox.textContent = list.children.length || !$("#empty").hidden ? "" : "暂无文章"
-  const last = rows.at(-1)
+  // Keep pagination compatible with WebViews that predate Array.at.
+  const lastIndex = rows.length - 1
+  const last = lastIndex >= 0 ? rows[lastIndex] : undefined
   if (last) cursor = filter === "saved" ? last.collections.createdAt : last.entries.publishedAt
   $("#more").hidden = rows.length < pageSize
 }
@@ -279,7 +321,7 @@ function resetAI(button) {
   }
 }
 function cancelTranslation() {
-  translationAbort?.abort()
+  if (translationAbort) translationAbort.abort()
   translationAbort = undefined
   translationState = undefined
 }
@@ -287,10 +329,10 @@ async function requestTranslationChunk(start, isPrefetch = false) {
   if (!translationState || !current || translationState.id !== current.item.entries.id) return
   const state = translationState
   if (state.done || state.completed.has(start) || state.inFlight.has(start)) return
-  if (!translationAbort || translationAbort.signal.aborted) {
-    translationAbort = new AbortController()
+  if (!translationAbort || translationAbort.isAborted()) {
+    translationAbort = createAbortHandle()
   }
-  const signal = translationAbort.signal
+  const abortHandle = translationAbort
   state.inFlight.add(start)
   if (!isPrefetch) {
     setOutput(state.total ? `正在生成… (${state.translatedCount}/${state.total})` : "正在生成…")
@@ -303,14 +345,14 @@ async function requestTranslationChunk(start, isPrefetch = false) {
         id: state.id,
         action: "translation",
         language: $("#translation").value || "zh-CN",
-        provider: $("#provider")?.value || undefined,
+        provider: selectedProvider(),
         start,
         count: translationChunkSize,
         includeTitle: true,
       },
-      signal,
+      abortHandle.signal,
     )
-    if (signal.aborted || translationState !== state) return
+    if (abortHandle.isAborted() || translationState !== state) return
     state.completed.add(start)
     if (result.done) {
       for (let i = 0; i < result.total; i += translationChunkSize) state.completed.add(i)
@@ -339,7 +381,7 @@ async function requestTranslationChunk(start, isPrefetch = false) {
       }
     }
   } catch (e) {
-    if (!signal.aborted && translationState === state && !isPrefetch) {
+    if (!abortHandle.isAborted() && translationState === state && !isPrefetch) {
       setOutput(errorText(e), true)
     }
   } finally {
@@ -371,7 +413,7 @@ async function loadLanguages() {
     let activeProvider = provider || ""
     const providerSelect = $("#provider")
     if (providerSelect && Array.isArray(providers)) {
-      providerSelect.replaceChildren()
+      setChildren(providerSelect)
       for (const item of providers) {
         providerSelect.add(
           new Option(item.configured ? item.label : `${item.label}（未配置）`, item.id),
@@ -400,7 +442,7 @@ async function loadLanguages() {
     for (const button of aiButtons) {
       const action = button.dataset.ai
       const select = $(`#${action}`)
-      select.replaceChildren(new Option("默认简中", ""))
+      setChildren(select, [new Option("默认简中", "")])
       for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code))
       select.value = preferences[action]
       select.onchange = async () => {
@@ -428,6 +470,7 @@ async function loadLanguages() {
 }
 for (const button of aiButtons) {
   button.onclick = async () => {
+    if (!current) return
     setOutput("")
     if (button.getAttribute("aria-pressed") === "true") return resetAI(button)
     const action = button.dataset.ai
@@ -444,8 +487,11 @@ for (const button of aiButtons) {
       await requestTranslationChunk(0, false)
       return
     }
-    aiRequest = new AbortController()
-    const signal = aiRequest.signal
+    const target = current
+    const token = openToken
+    if (aiRequest) aiRequest.abort()
+    aiRequest = createAbortHandle()
+    const abortHandle = aiRequest
     disableAI(true)
     setOutput("正在生成…")
     try {
@@ -453,21 +499,21 @@ for (const button of aiButtons) {
         "/local/ai",
         "POST",
         {
-          id: current.item.entries.id,
+          id: target.item.entries.id,
           action,
           language: $(`#${action}`).value || "zh-CN",
-          provider: $("#provider")?.value || undefined,
+          provider: selectedProvider(),
         },
-        signal,
+        abortHandle.signal,
       )
-      if (signal.aborted) return
+      if (abortHandle.isAborted() || !isActiveArticle(target, token)) return
       setOutput("")
       $("#abstract").textContent = result.text
       button.setAttribute("aria-pressed", "true")
     } catch (e) {
-      if (!signal.aborted) setOutput(errorText(e), true)
+      if (!abortHandle.isAborted() && isActiveArticle(target, token)) setOutput(errorText(e), true)
     } finally {
-      if (!signal.aborted) disableAI(false)
+      if (!abortHandle.isAborted() && isActiveArticle(target, token)) disableAI(false)
     }
   }
 }
@@ -488,7 +534,10 @@ function requestClose() {
 }
 function finishClose() {
   openToken++
-  aiRequest?.abort()
+  if (aiRequest) {
+    aiRequest.abort()
+    aiRequest = undefined
+  }
   cancelTranslation()
   setSettingsOpen(false)
   $("#read").disabled = false
