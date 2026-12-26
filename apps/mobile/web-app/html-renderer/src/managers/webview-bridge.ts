@@ -10,8 +10,10 @@ import {
   readerStyleAtom,
   spotlightAtom,
 } from "../atoms"
+import { captureScrollAnchor, computeScrollDelta } from "../scroll-anchor"
 
 type Store = ReturnType<typeof import("jotai").createStore>
+type EntryPayload = EntryModel & { __anchorViewportTop?: number }
 
 /**
  * WebView Bridge Manager
@@ -19,6 +21,7 @@ type Store = ReturnType<typeof import("jotai").createStore>
  */
 export class WebViewBridgeManager {
   private store: Store
+  private anchorRafId: number | null = null
 
   constructor(store: Store) {
     this.store = store
@@ -27,12 +30,37 @@ export class WebViewBridgeManager {
   /**
    * Set the current entry to be rendered
    */
-  setEntry = (entry: EntryModel) => {
-    this.store.set(entryAtom, entry)
-    if (Array.isArray(entry.spotlightRules)) {
-      this.store.set(spotlightAtom, entry.spotlightRules)
+  setEntry = (entry: EntryPayload) => {
+    const prevEntry = this.store.get(entryAtom)
+    const viewportTop =
+      typeof entry.__anchorViewportTop === "number" ? entry.__anchorViewportTop : 0
+    const anchor =
+      prevEntry?.id === entry.id && viewportTop > 0 ? captureScrollAnchor(viewportTop) : null
+
+    const { __anchorViewportTop: _ignored, ...cleanEntry } = entry
+    this.store.set(entryAtom, cleanEntry)
+    if (Array.isArray(cleanEntry.spotlightRules)) {
+      this.store.set(spotlightAtom, cleanEntry.spotlightRules)
     }
     bridge.measure()
+
+    if (anchor) {
+      if (this.anchorRafId !== null) {
+        cancelAnimationFrame(this.anchorRafId)
+      }
+      this.anchorRafId = requestAnimationFrame(() => {
+        this.anchorRafId = null
+        const root = document.querySelector("#root")
+        const nextHeight = root?.scrollHeight || document.documentElement.scrollHeight
+        if (nextHeight > 0) {
+          bridge.setContentHeight?.(nextHeight)
+        }
+        const deltaY = computeScrollDelta(anchor)
+        if (deltaY !== 0) {
+          bridge.adjustScroll?.(deltaY)
+        }
+      })
+    }
   }
 
   setSpotlights = (spotlights: SpotlightState["spotlights"]) => {

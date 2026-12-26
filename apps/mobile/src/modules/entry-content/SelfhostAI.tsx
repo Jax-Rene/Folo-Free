@@ -214,14 +214,19 @@ export const SelfhostAI = ({
           translatedCount: res.translatedCount,
           done: res.done,
         }
+        const shouldNotify =
+          translatedRef.current?.html !== res.html || translatedRef.current?.title !== res.title
         setTranslated(nextState)
-        onTranslationRef.current({ title: res.title, html: res.html })
+        if (shouldNotify) {
+          onTranslationRef.current({ title: res.title, html: res.html })
+        }
         setTranslationError(null)
 
         if (!res.done && !isPrefetch) {
           const prefetchStart = getPrefetchChunkStart(start, res.total, res.nextStart)
           if (
             prefetchStart !== null &&
+            prefetchStart > start &&
             !completedChunksRef.current.has(prefetchStart) &&
             !inFlightRef.current.has(prefetchStart)
           ) {
@@ -280,14 +285,17 @@ export const SelfhostAI = ({
     if (!showTranslation || !ready || !translated || translated.done || translated.total <= 0) {
       return
     }
-    const { visible, prefetch } = getPendingChunksForScroll(
-      scrollRatio,
-      translated.total,
-      completedChunksRef.current,
-      inFlightRef.current,
-    )
-    if (visible !== null) void requestChunk(visible)
-    if (prefetch !== null) void requestChunk(prefetch, { isPrefetch: true })
+    const timer = setTimeout(() => {
+      const { visible, prefetch } = getPendingChunksForScroll(
+        scrollRatio,
+        translated.total,
+        completedChunksRef.current,
+        inFlightRef.current,
+      )
+      if (visible !== null) void requestChunk(visible)
+      if (prefetch !== null) void requestChunk(prefetch, { isPrefetch: true })
+    }, 150)
+    return () => clearTimeout(timer)
   }, [ready, requestChunk, scrollRatio, showTranslation, translated])
 
   const options = [
@@ -342,7 +350,15 @@ export const SelfhostAI = ({
                   className={cn("text-sm font-semibold text-label", active && "text-accent")}
                   numberOfLines={1}
                 >
-                  {isSummary ? t("ai.summary") : active ? t("ai.original") : t("ai.translate")}
+                  {isSummary
+                    ? t("ai.summary")
+                    : !isSummary && showTranslation && translating
+                      ? translated
+                        ? `${t("ai.original")} ${translated.translatedCount}/${translated.total}`
+                        : t("ai.translating")
+                      : active
+                        ? t("ai.original")
+                        : t("ai.translate")}
                 </Text>
               </Pressable>
               <View className="h-5 w-px shrink-0 bg-opaque-separator/40" />
@@ -388,13 +404,6 @@ export const SelfhostAI = ({
         >
           <Text className="text-sm text-accent">{t("ai.language_error")}</Text>
         </Pressable>
-      )}
-      {showTranslation && translating && (
-        <Text className="text-sm text-secondary-label">
-          {translated
-            ? `${t("ai.translating")} (${translated.translatedCount}/${translated.total})`
-            : t("ai.translating")}
-        </Text>
       )}
       {showTranslation && translationError && (
         <Pressable onPress={retryTranslation}>
