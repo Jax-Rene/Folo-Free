@@ -125,7 +125,7 @@ type Config = {
   send?: typeof fetch
 }
 export function createApp(store: Store, config: Config) {
-  if (config.password.length < 12) throw new Error("Set FOLO_PASSWORD to at least 12 characters")
+  if (!config.password) throw new Error("Set FOLO_PASSWORD")
   const { db } = store
   const email = config.email || "reader@localhost.local"
   const origin = config.origin ? new URL(config.origin).origin : null
