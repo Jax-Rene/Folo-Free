@@ -10,8 +10,8 @@ import { createAI, isAIProvider } from "./ai.ts"
 import { androidUpdate, sendAndroidUpdate } from "./android-update.ts"
 import type { Outline } from "./feeds.ts"
 import { escapeXml, exportOpml, hash, parseOpml, Problem } from "./feeds.ts"
-import type { GitHubReleaseInfo } from "./github-release.ts"
-import { createGitHubReleaseChecker, isNativeReaderGitHubRelease } from "./github-release.ts"
+import type { ParsedGitHubRelease } from "./github-release.ts"
+import { createGitHubReleaseChecker, selectGitHubReleaseForClient } from "./github-release.ts"
 import type { Query } from "./store.ts"
 import { article, feedInfo, now, pool, Store, subscription } from "./store.ts"
 
@@ -115,7 +115,7 @@ type Config = {
   email?: string
   nativeReader?: boolean
   androidUpdateDir?: string
-  githubRelease?: (options?: { force?: boolean }) => Promise<GitHubReleaseInfo | null>
+  githubRelease?: (options?: { force?: boolean }) => Promise<ParsedGitHubRelease | null>
   origin?: string
   key?: string
   model?: string
@@ -326,13 +326,9 @@ export function createApp(store: Store, config: Config) {
           ? config.githubRelease({ force }).catch(() => null)
           : Promise.resolve(null),
       ])
-      // Filter out non-reader GitHub releases for native Android clients (including older builds)
-      // while keeping web and macOS responses unchanged.
-      const github = native
-        ? isNativeReaderGitHubRelease(rawGitHub)
-          ? rawGitHub
-          : null
-        : rawGitHub
+      // Project the cached release for the requesting client without mutating shared cache state
+      // or leaking internal asset fields.
+      const github = selectGitHubReleaseForClient(rawGitHub, { native })
       return json({ android, github })
     }
     if (route === "GET /local/mobile.css" || route === "GET /local/mobile.js")
