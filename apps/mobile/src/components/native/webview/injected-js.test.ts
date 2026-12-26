@@ -132,40 +132,58 @@ describe("imageProxyFallback", () => {
 })
 
 describe("createSelfhostMediaBridge", () => {
-  it("intercepts same-origin /media/ images and resolves them with data URIs", () => {
-    const origin = "https://reader.example.org"
-    const mediaUrl = `${origin}/media/abc123`
-    const externalUrl = "https://cdn.example.net/photo.png"
-    const postMessage = vi.fn()
+  type FakeMediaImg = {
+    tagName: "IMG"
+    dataset: Record<string, string>
+    getAttribute: (name: string) => string | null
+    setAttribute: (name: string, value: string) => void
+    removeAttribute: (name: string) => void
+    addEventListener: (name: string, fn: () => void) => void
+    triggerLoad: () => void
+  }
 
-    const makeImg = (src: string) => {
-      const attrs = new Map<string, string>([
-        ["src", src],
-        ["crossorigin", "anonymous"],
-      ])
-      const dataset: Record<string, string> = {}
-      const listeners = new Map<string, () => void>()
-      return {
-        tagName: "IMG",
-        dataset,
-        getAttribute: (name: string) => attrs.get(name) ?? null,
-        setAttribute: (name: string, value: string) => {
-          attrs.set(name, value)
-        },
-        removeAttribute: (name: string) => {
-          attrs.delete(name)
-        },
-        addEventListener: (name: string, fn: () => void) => {
-          listeners.set(name, fn)
-        },
-        triggerLoad: () => listeners.get("load")?.(),
+  type FakeMutationRecord =
+    { type: "attributes"; target: FakeMediaImg } | { type: "childList"; addedNodes: FakeMediaImg[] }
+
+  const makeImg = (src: string): FakeMediaImg => {
+    const attrs = new Map<string, string>([
+      ["src", src],
+      ["crossorigin", "anonymous"],
+    ])
+    const dataset: Record<string, string> = {}
+    const listeners = new Map<string, () => void>()
+    return {
+      tagName: "IMG",
+      dataset,
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => {
+        attrs.set(name, value)
+      },
+      removeAttribute: (name) => {
+        attrs.delete(name)
+      },
+      addEventListener: (name, fn) => {
+        listeners.set(name, fn)
+      },
+      triggerLoad: () => listeners.get("load")?.(),
+    }
+  }
+
+  const installSelfhostBridge = (origin: string, initialImages: FakeMediaImg[]) => {
+    const images = [...initialImages]
+    const postMessage = vi.fn()
+    const setContentHeight = vi.fn()
+    let observerCallback: ((mutations: FakeMutationRecord[]) => void) | null = null
+
+    class FakeMutationObserver {
+      constructor(callback: (mutations: FakeMutationRecord[]) => void) {
+        observerCallback = callback
+      }
+
+      observe() {
+        /* empty */
       }
     }
-
-    const mediaImg = makeImg(mediaUrl)
-    const externalImg = makeImg(externalUrl)
-    const images = [mediaImg, externalImg]
-    const setContentHeight = vi.fn()
 
     const windowObj: Record<string, unknown> = {
       addEventListener: vi.fn(),
@@ -188,7 +206,40 @@ describe("createSelfhostMediaBridge", () => {
     runInNewContext(script, {
       window: windowObj,
       document: documentObj,
+      MutationObserver: FakeMutationObserver,
     })
+
+    const resolve = windowObj.__FO_RESOLVE_SELFHOST_MEDIA__ as (
+      url: string,
+      dataUri: string | null,
+    ) => void
+
+    return {
+      images,
+      postMessage,
+      setContentHeight,
+      resolve,
+      notifySrcChanged: (img: FakeMediaImg) => {
+        observerCallback?.([{ type: "attributes", target: img }])
+      },
+      appendImage: (img: FakeMediaImg) => {
+        images.push(img)
+        observerCallback?.([{ type: "childList", addedNodes: [img] }])
+      },
+    }
+  }
+
+  it("intercepts same-origin /media/ images and resolves them with data URIs", () => {
+    const origin = "https://reader.example.org"
+    const mediaUrl = `${origin}/media/abc123`
+    const externalUrl = "https://cdn.example.net/photo.png"
+    const mediaImg = makeImg(mediaUrl)
+    const externalImg = makeImg(externalUrl)
+
+    const { postMessage, setContentHeight, resolve } = installSelfhostBridge(origin, [
+      mediaImg,
+      externalImg,
+    ])
 
     expect(postMessage).toHaveBeenCalledExactlyOnceWith(
       JSON.stringify({ type: "loadSelfhostMedia", payload: { url: mediaUrl } }),
@@ -197,15 +248,99 @@ describe("createSelfhostMediaBridge", () => {
     expect(mediaImg.getAttribute("src")).toBeNull()
     expect(externalImg.getAttribute("src")).toBe(externalUrl)
 
-    const resolve = windowObj.__FO_RESOLVE_SELFHOST_MEDIA__ as (
-      url: string,
-      dataUri: string | null,
-    ) => void
     const dataUri = "data:image/png;base64,AAAA"
     resolve(mediaUrl, dataUri)
 
     expect(mediaImg.getAttribute("src")).toBe(dataUri)
+    expect(mediaImg.dataset.selfhostMediaSrc).toBeUndefined()
     mediaImg.triggerLoad()
     expect(setContentHeight).toHaveBeenCalledWith(420)
+  })
+
+  it("clears stale dataset when a waiting img is reused for a normal source", () => {
+    const origin = "https://reader.example.org"
+    const mediaUrl = `${origin}/media/first`
+    const normalUrl = "https://cdn.example.net/reused.png"
+    const img = makeImg(mediaUrl)
+
+    const { resolve, notifySrcChanged } = installSelfhostBridge(origin, [img])
+    expect(img.dataset.selfhostMediaSrc).toBe(mediaUrl)
+
+    img.setAttribute("src", normalUrl)
+    notifySrcChanged(img)
+    expect(img.dataset.selfhostMediaSrc).toBeUndefined()
+
+    resolve(mediaUrl, "data:image/png;base64,AAAA")
+    expect(img.getAttribute("src")).toBe(normalUrl)
+  })
+
+  it("does not overwrite a reused img if async response arrives before MutationObserver runs", () => {
+    const origin = "https://reader.example.org"
+    const mediaUrl = `${origin}/media/first`
+    const normalUrl = "https://cdn.example.net/reused-early.png"
+    const img = makeImg(mediaUrl)
+
+    const { resolve } = installSelfhostBridge(origin, [img])
+    img.setAttribute("src", normalUrl)
+
+    resolve(mediaUrl, "data:image/png;base64,AAAA")
+    expect(img.getAttribute("src")).toBe(normalUrl)
+    expect(img.dataset.selfhostMediaSrc).toBeUndefined()
+  })
+
+  it("targets only elements still waiting for the resolved media URL", () => {
+    const origin = "https://reader.example.org"
+    const firstMediaUrl = `${origin}/media/first`
+    const secondMediaUrl = `${origin}/media/second`
+    const img = makeImg(firstMediaUrl)
+
+    const { resolve, notifySrcChanged } = installSelfhostBridge(origin, [img])
+    img.setAttribute("src", secondMediaUrl)
+    notifySrcChanged(img)
+
+    resolve(firstMediaUrl, "data:image/png;base64,AAAA")
+    expect(img.getAttribute("src")).toBeNull()
+
+    resolve(secondMediaUrl, "data:image/webp;base64,BBBB")
+    expect(img.getAttribute("src")).toBe("data:image/webp;base64,BBBB")
+    expect(img.dataset.selfhostMediaSrc).toBeUndefined()
+  })
+
+  it("delegates caching to native bridge and bounds pending URLs", () => {
+    const origin = "https://reader.example.org"
+    const firstImg = makeImg(`${origin}/media/item-0`)
+    const { postMessage, resolve, appendImage } = installSelfhostBridge(origin, [firstImg])
+
+    resolve(`${origin}/media/item-0`, "data:image/png;base64,AAAA")
+    expect(firstImg.getAttribute("src")).toBe("data:image/png;base64,AAAA")
+
+    // Re-requesting a previously resolved URL hits native cache instead of an unbounded WebView map
+    appendImage(makeImg(`${origin}/media/item-0`))
+    expect(postMessage).toHaveBeenCalledTimes(2)
+
+    // Flood pending with more than the 64-URL cap without resolving
+    for (let i = 1; i <= 70; i += 1) {
+      appendImage(makeImg(`${origin}/media/item-${i}`))
+    }
+    const callsAfterFlood = postMessage.mock.calls.length
+
+    // Most recent URL is still deduplicated in pending
+    appendImage(makeImg(`${origin}/media/item-70`))
+    expect(postMessage).toHaveBeenCalledTimes(callsAfterFlood)
+
+    // Oldest URL was evicted from pending instead of growing unbounded
+    appendImage(makeImg(`${origin}/media/item-0`))
+    expect(postMessage).toHaveBeenCalledTimes(callsAfterFlood + 1)
+  })
+
+  it("ignores non-allowlisted data URIs and clears waiting state", () => {
+    const origin = "https://reader.example.org"
+    const mediaUrl = `${origin}/media/vector`
+    const img = makeImg(mediaUrl)
+
+    const { resolve } = installSelfhostBridge(origin, [img])
+    resolve(mediaUrl, "data:image/svg+xml;base64,AAAA")
+    expect(img.getAttribute("src")).toBeNull()
+    expect(img.dataset.selfhostMediaSrc).toBeUndefined()
   })
 })

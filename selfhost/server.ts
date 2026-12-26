@@ -152,8 +152,6 @@ export function createApp(store: Store, config: Config) {
     "GET /settings",
     "PATCH /settings/general",
     "PATCH /settings/appearance",
-    "PATCH /settings/integration",
-    "PATCH /settings/ai",
     "GET /actions",
     "GET /sync/state",
     "GET /subscriptions",
