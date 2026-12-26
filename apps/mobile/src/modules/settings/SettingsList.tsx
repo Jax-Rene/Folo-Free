@@ -32,6 +32,7 @@ import { Dialog } from "@/src/lib/dialog"
 import { useNavigation } from "@/src/lib/navigation/hooks"
 import type { Navigation } from "@/src/lib/navigation/Navigation"
 import { isPaymentFeatureEnabled } from "@/src/lib/payment"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { accentColor } from "@/src/theme/colors"
 
 import { AboutScreen } from "./routes/About"
@@ -136,6 +137,7 @@ const SettingGroupNavigationLinks: GroupNavigationLink[] = [
     },
     iconBackgroundColor: "#F97316",
     anonymous: false,
+    hideIf: () => isSelfhostQA,
     testID: "settings-account-link",
   },
 ]
@@ -163,6 +165,7 @@ const DataGroupNavigationLinks: GroupNavigationLink[] = [
     iconBackgroundColor: "#9333EA",
     anonymous: false,
     trialNotAllowed: true,
+    hideIf: () => isSelfhostQA,
   },
 
   {
@@ -175,6 +178,7 @@ const DataGroupNavigationLinks: GroupNavigationLink[] = [
     todo: true,
     anonymous: false,
     trialNotAllowed: true,
+    hideIf: () => isSelfhostQA,
     testID: "settings-feeds-link",
   },
   {
@@ -186,6 +190,7 @@ const DataGroupNavigationLinks: GroupNavigationLink[] = [
     iconBackgroundColor: "#0EA5E9",
     anonymous: false,
     trialNotAllowed: true,
+    hideIf: () => isSelfhostQA,
   },
 ]
 
@@ -197,6 +202,7 @@ const PrivacyGroupNavigationLinks: GroupNavigationLink[] = [
       navigation.pushControllerView(PrivacyScreen)
     },
     iconBackgroundColor: "#6366F1",
+    hideIf: () => isSelfhostQA,
   },
   {
     translationKey: "titles.about",
@@ -310,7 +316,9 @@ export const SettingsList: FC = () => {
   return (
     <View className="flex-1 bg-system-grouped-background pb-4" style={{ marginTop }}>
       {filteredNavigationGroups.map((group, index) => {
-        const groupKey = group.map((link) => link.label).join("-")
+        const groupKey = group
+          .map((link) => link.testID ?? link.translationKey ?? link.label)
+          .join("-")
         return (
           <Fragment key={groupKey}>
             <NavigationLinkGroup links={group} />

@@ -1,4 +1,4 @@
-import type { FeedViewType } from "@follow/constants"
+import { FeedViewType } from "@follow/constants"
 import { useViewWithSubscription } from "@follow/store/subscription/hooks"
 import { EventBus } from "@follow/utils/event-bus"
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
@@ -13,9 +13,12 @@ import PagerView from "react-native-pager-view"
 import Animated, { runOnJS, useEvent, useHandler } from "react-native-reanimated"
 
 import * as Haptics from "@/src/lib/haptics"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 
 import { selectTimeline, useSelectedFeed, useTimelineSelectorDragProgress } from "./atoms"
 import { PagerListVisibleContext, PagerListWillVisibleContext } from "./PagerListContext"
+
+const SELFHOST_VIEWS: FeedViewType[] = [FeedViewType.Articles]
 
 const AnimatedPagerView = Animated.createAnimatedComponent(PagerView)
 
@@ -33,7 +36,8 @@ export function PagerList({
   const selectedFeed = useSelectedFeed()
   const viewId = selectedFeed?.type === "view" ? selectedFeed.viewId : undefined
 
-  const activeViews = useViewWithSubscription()
+  const subscriptionViews = useViewWithSubscription()
+  const activeViews = isSelfhostQA ? SELFHOST_VIEWS : subscriptionViews
 
   const activeViewIndex = useMemo(
     () => activeViews.indexOf(viewId as FeedViewType),

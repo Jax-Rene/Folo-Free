@@ -51,15 +51,19 @@ execFileSync(
 setDefaultCACertificates([readFileSync(cert, "utf8")])
 const url = "https://example.org/folo-fixture.xml"
 const articleTitle = "Folo Android contract fixture"
-const rss = `<rss version="2.0"><channel><title>Contract fixture</title><link>https://example.org</link><item><guid>fixture-1</guid><title>${articleTitle}</title><description><![CDATA[<p>Fixture article body.</p>]]></description><link>https://example.org/article</link></item></channel></rss>`
+const samplePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+)
+const rss = `<rss version="2.0"><channel><title>Contract fixture</title><link>https://example.org</link><item><guid>fixture-1</guid><title>${articleTitle}</title><description><![CDATA[<p>Fixture article body.</p><img src="https://example.org/hero.png" alt="Hero" />]]></description><link>https://example.org/article</link></item></channel></rss>`
 
 for (const nativeReader of [false, true]) {
   test(`checks isolated reading and native login with flag ${nativeReader}`, async (t) => {
-    const store = new Store(":memory:", async (url) => ({
-      url,
-      bytes: Buffer.from(rss),
-      type: "text/xml",
-    }))
+    const store = new Store(":memory:", async (targetUrl) =>
+      targetUrl.endsWith(".png")
+        ? { url: targetUrl, bytes: samplePng, type: "image/png" }
+        : { url: targetUrl, bytes: Buffer.from(rss), type: "text/xml" },
+    )
     const app = createServer({ key: readFileSync(key), cert: readFileSync(cert) })
     await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve))
     t.after(() => {
@@ -236,7 +240,8 @@ for (const nativeReader of [false, true]) {
         { start: "0", count: 2 },
       ]) {
         assert.equal(
-          (await request(writer, translate, "POST", { id, language: "ja", ...invalidRange })).status,
+          (await request(writer, translate, "POST", { id, language: "ja", ...invalidRange }))
+            .status,
           400,
         )
       }
@@ -269,6 +274,47 @@ for (const nativeReader of [false, true]) {
     assert.deepEqual(await unread(), [])
     assert.equal((await (await request(reader, `/entries?id=${id}`)).json()).data.read, true)
     if (nativeReader) {
+      // Starring and unstarring synchronize with the shared database.
+      assert.equal((await request(writer, "/collections", "POST", { entryId: id })).status, 200)
+      assert.equal((await (await request(writer, `/collections?id=${id}`)).json()).data, true)
+      assert.ok((await (await request(reader, `/entries?id=${id}`)).json()).data.collections)
+      assert.equal((await request(writer, "/collections", "DELETE", { entryId: id })).status, 200)
+      assert.equal((await (await request(writer, `/collections?id=${id}`)).json()).data, false)
+      assert.equal(
+        (await (await request(reader, `/entries?id=${id}`)).json()).data.collections,
+        undefined,
+      )
+
+      // General and appearance settings sync through the native session.
+      assert.equal(
+        (await request(writer, "/settings/general", "PATCH", { unreadOnly: true })).status,
+        200,
+      )
+      assert.equal(
+        (await request(writer, "/settings/appearance", "PATCH", { colorScheme: "dark" })).status,
+        200,
+      )
+      const syncedSettings = await (await request(writer, "/settings")).json()
+      assert.equal(syncedSettings.settings.general.unreadOnly, true)
+      assert.equal(syncedSettings.settings.appearance.colorScheme, "dark")
+
+      // Embedded article media requires an authenticated native session.
+      const detailJson = await (await request(writer, `/entries?id=${id}`)).json()
+      const mediaMatch = String(detailJson.data.entries.content).match(
+        /src="https:\/\/127\.0\.0\.1:\d+(\/media\/[a-f0-9]+)"/,
+      )
+      assert.ok(mediaMatch?.[1], "Expected rewritten /media/ path in article HTML")
+      const mediaPath = mediaMatch[1]
+      assert.equal((await fetch(base + mediaPath, { headers: qa })).status, 401)
+      assert.equal(
+        (await fetch(base + mediaPath, { headers: { ...qa, cookie: reader } })).status,
+        401,
+      )
+      const nativeMedia = await request(writer, mediaPath)
+      assert.equal(nativeMedia.status, 200)
+      assert.equal(nativeMedia.headers.get("content-type"), "image/png")
+      assert.deepEqual(Buffer.from(await nativeMedia.arrayBuffer()), samplePng)
+
       const whoami = await request(writer, "/better-auth/get-session")
       assert.equal(whoami.status, 200)
       assert.equal((await whoami.json()).user.email, email)

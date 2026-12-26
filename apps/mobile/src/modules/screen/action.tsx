@@ -18,6 +18,7 @@ import { SortDescendingCuteReIcon } from "@/src/icons/sort_descending_cute_re"
 import * as Haptics from "@/src/lib/haptics"
 import { useNavigation } from "@/src/lib/navigation/hooks"
 import { proxyEnv } from "@/src/lib/proxy-env"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { createLinkShareContent } from "@/src/lib/share"
 import { toast } from "@/src/lib/toast"
 import { LoginScreen } from "@/src/screens/(modal)/LoginScreen"
@@ -168,7 +169,10 @@ export const FeedShareActionButton = ({
       onPress={() => {
         const feed = getFeedById(feedId)
         if (!feed) return
-        const url = `${proxyEnv.WEB_URL}/share/feeds/${feedId}`
+        const url = isSelfhostQA
+          ? feed.siteUrl || feed.url
+          : `${proxyEnv.WEB_URL}/share/feeds/${feedId}`
+        if (!url) return
         Share.share(
           createLinkShareContent({
             platform: Platform.OS,

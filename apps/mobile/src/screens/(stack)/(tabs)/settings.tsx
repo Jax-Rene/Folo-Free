@@ -19,6 +19,7 @@ import type { TabScreenComponent } from "@/src/lib/navigation/bottom-tab/types"
 import { useNavigation } from "@/src/lib/navigation/hooks"
 import { ScreenItemContext } from "@/src/lib/navigation/ScreenItemContext"
 import { isAndroid } from "@/src/lib/platform"
+import { isSelfhostQA } from "@/src/lib/selfhost-config"
 import { BannerStatusBar } from "@/src/modules/settings/BannerStatusBar"
 import {
   getSettingsContentMarginTop,
@@ -110,7 +111,7 @@ const SettingHeader = ({
           {t("tabs.settings")}
         </Text>
       </Animated.View>
-      {!!whoami?.id && <EditProfileButton gradientLight={gradientLight} />}
+      {!!whoami?.id && !isSelfhostQA && <EditProfileButton gradientLight={gradientLight} />}
     </View>
   )
 }

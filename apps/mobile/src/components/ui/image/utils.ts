@@ -10,10 +10,15 @@ import { useCallback } from "react"
 import { Image } from "react-native"
 
 import { getSyncCookieHeader } from "@/src/lib/auth"
-import { isSameOriginAsApi, resolveImageUri } from "@/src/lib/image-source"
+import {
+  buildSelfhostImageHeaders,
+  isSameOriginAsApi,
+  resolveImageUri,
+} from "@/src/lib/image-source"
 import { isAndroid, isNative } from "@/src/lib/platform"
 import { proxyEnv } from "@/src/lib/proxy-env"
 import { isSelfhostQA } from "@/src/lib/selfhost-config"
+import { selfhostQANativeHeader, selfhostQAScheme } from "@/src/lib/selfhost-qa"
 import { toast } from "@/src/lib/toast"
 
 const buildSafeHeaders = createBuildSafeHeaders(proxyEnv.WEB_URL, [
@@ -53,19 +58,18 @@ export const getAllSources = (
   }
 
   const resolvedUri = resolveImageUri(source.uri, proxyEnv.API_URL, isSelfhostQA)
-  const headers: Record<string, string> = {
-    ...buildSafeHeaders({ url: resolvedUri }),
-    ...source.headers,
-  }
-  if (isSelfhostQA && isSameOriginAsApi(resolvedUri, proxyEnv.API_URL)) {
-    const hasCookieHeader = Object.keys(headers).some((key) => key.toLowerCase() === "cookie")
-    if (!hasCookieHeader) {
-      const cookie = getSyncCookieHeader()
-      if (cookie) {
-        headers.cookie = cookie
+  const isSameOriginSelfhost = isSelfhostQA && isSameOriginAsApi(resolvedUri, proxyEnv.API_URL)
+  const headers: Record<string, string> = isSameOriginSelfhost
+    ? buildSelfhostImageHeaders({
+        sourceHeaders: source.headers,
+        cookie: getSyncCookieHeader(),
+        nativeHeader: selfhostQANativeHeader,
+        expoOrigin: `${selfhostQAScheme}://`,
+      })
+    : {
+        ...buildSafeHeaders({ url: resolvedUri }),
+        ...source.headers,
       }
-    }
-  }
 
   const safeSource: ImageProps["source"] = {
     width: proxy?.width,
