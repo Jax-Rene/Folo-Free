@@ -31,6 +31,7 @@ jobs:
       - run: |
           bash -n selfhost/package-release.sh
           bash -n selfhost/publish.sh
+          bash -n selfhost/sign-macos.sh
           python3 selfhost/test/verify-release.py
           sh -n selfhost/up.sh
           for file in selfhost/public/*.js; do node --check "$file"; done
@@ -92,8 +93,22 @@ jobs:
           sh -n build.sh
           swiftc -swift-version 6 -warnings-as-errors -D TESTING "${updates[@]}" Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
           "$RUNNER_TEMP/test-reader" --check-sites
+      # Native desktop QA runs this same suite on PRs. Gate every staged
+      # release here, including manually dispatched builds on main.
+      - uses: actions/setup-node@v6
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          node-version: 24
+      - name: Verify signed updater before staging a release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: bash apps/native-desktop/tests/mac.sh
       - name: Build official native SwiftUI macOS universal app
+        env:
+          FOLO_DESKTOP_PUBLIC_KEY: ${{ vars.FOLO_DESKTOP_PUBLIC_KEY }}
         run: |
+          if [[ "$GITHUB_REPOSITORY" == "Jax-Rene/Folo-Free" && "$GITHUB_REF" == refs/heads/main ]]; then
+            test -n "$FOLO_DESKTOP_PUBLIC_KEY" || { echo "Missing desktop update verification key"; exit 1; }
+          fi
           xcrun swiftc -warnings-as-errors -enable-bare-slash-regex apps/native-desktop/macos/{HTMLDocument,Tests}.swift -o "$RUNNER_TEMP/html-tests"
           "$RUNNER_TEMP/html-tests"
           bash apps/native-desktop/macos/build.sh "$RUNNER_TEMP/dist"
@@ -101,6 +116,17 @@ jobs:
           lipo "$app/Contents/MacOS/FoloFree" -verify_arch arm64
           lipo "$app/Contents/MacOS/FoloFree" -verify_arch x86_64
           codesign --verify --strict --deep --all-architectures "$app"
+          if [[ -n "$FOLO_DESKTOP_PUBLIC_KEY" ]]; then
+            test "$(plutil -extract FoloUpdatePublicKey raw "$app/Contents/Info.plist")" = "$FOLO_DESKTOP_PUBLIC_KEY"
+            xcrun swift -e '
+              import Foundation
+              import CryptoKit
+              guard let text = ProcessInfo.processInfo.environment["FOLO_DESKTOP_PUBLIC_KEY"],
+                    let der = Data(base64Encoded: text),
+                    let key = try? P256.Signing.PublicKey(derRepresentation: der),
+                    key.derRepresentation.base64EncodedString() == text else { exit(1) }
+            '
+          fi
           test ! -e "$app/Contents/Resources/Login.sh"
           if plutil -extract ReaderOrigin raw "$app/Contents/Info.plist" >/dev/null 2>&1; then exit 1; fi
           cp "$RUNNER_TEMP/dist/Folo-Free-macOS.zip" "$GITHUB_WORKSPACE/Folo-Free-macOS.zip"

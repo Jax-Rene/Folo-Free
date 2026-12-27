@@ -23,6 +23,9 @@ struct FoloDesktop: App {
     .defaultSize(width: 1360, height: 860)
     .commands {
       CommandGroup(after: .appInfo) {
+        if updates.availableSignedVersion != nil {
+          Button(DesktopUpdates.restartTitle) { updates.installSignedUpdateNow() }
+        }
         Button(DesktopUpdates.manualTitle) { updates.manual() }
           .disabled(updates.checking)
         Toggle(
@@ -191,7 +194,7 @@ struct RootView: View {
               .foregroundStyle(.orange)
             Text("已验证新版本 Folo Free \(signedVersion)")
               .font(.subheadline.weight(.medium))
-            Button("退出并更新") {
+            Button(DesktopUpdates.restartTitle) {
               updates.installSignedUpdateNow()
             }
             .buttonStyle(.borderedProminent)
