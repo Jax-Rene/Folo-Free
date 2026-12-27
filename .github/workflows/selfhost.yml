@@ -93,8 +93,14 @@ jobs:
           sh -n build.sh
           swiftc -swift-version 6 -warnings-as-errors -D TESTING "${updates[@]}" Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
           "$RUNNER_TEMP/test-reader" --check-sites
-      - name: Verify updater on the release branch
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # Native desktop QA runs this same suite on PRs. Gate every staged
+      # release here, including manually dispatched builds on main.
+      - uses: actions/setup-node@v6
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          node-version: 24
+      - name: Verify signed updater before staging a release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: bash apps/native-desktop/tests/mac.sh
       - name: Build official native SwiftUI macOS universal app
         env:

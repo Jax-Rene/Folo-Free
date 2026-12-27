@@ -62,6 +62,55 @@ enum UpdateTest {
     print("PASS GitHub release, bounded downloads, restricted redirects and signed metadata")
   }
 
+  // Drive URLSession callbacks without network access. No request is resumed.
+  static func transportTests() async throws {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let url = GitHubSignedUpdates.manifestURL(forVersion: "1.2.3")!
+    let asset = URL(string: "https://release-assets.githubusercontent.com/package?token=example")!
+    func response(_ url: URL, _ status: Int) -> HTTPURLResponse {
+      HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+    }
+    func run(
+      status: Int = 200, exact: Int? = nil, pieces: [Data],
+      expecting failure: GitHubSignedUpdateError?
+    ) async throws {
+      let (stream, chunks) = AsyncThrowingStream<Data, Error>.makeStream()
+      let delegate = GitHubDownloadDelegate(url: url, maxBytes: 4, exactSize: exact, chunks: chunks)
+      let task = session.dataTask(with: url)
+      defer { task.cancel() }
+      var request = URLRequest(url: asset)
+      request.setValue("private=test", forHTTPHeaderField: "Cookie")
+      request.setValue("test", forHTTPHeaderField: "Authorization")
+      delegate.urlSession(
+        session, task: task, willPerformHTTPRedirection: response(url, 302), newRequest: request
+      ) { next in
+        precondition(next?.url == asset && next?.httpShouldHandleCookies == false)
+        precondition(next?.value(forHTTPHeaderField: "Cookie") == nil)
+        precondition(next?.value(forHTTPHeaderField: "Authorization") == nil)
+      }
+      delegate.urlSession(session, dataTask: task, didReceive: response(asset, status)) { action in
+        precondition(action == (status == 200 ? .allow : .cancel))
+      }
+      for part in pieces { delegate.urlSession(session, dataTask: task, didReceive: part) }
+      delegate.urlSession(session, task: task, didCompleteWithError: nil)
+      var received = Data()
+      do {
+        for try await part in stream { received.append(part) }
+        precondition(failure == nil && received == pieces.reduce(Data(), +))
+      } catch let error as GitHubSignedUpdateError {
+        precondition(error == failure && received.count <= (exact ?? 4))
+      }
+    }
+    try await run(status: 404, pieces: [], expecting: .missingManifest)
+    try await run(status: 404, exact: 3, pieces: [], expecting: .network(statusCode: 404))
+    try await run(pieces: [Data([1, 2, 3]), Data([4, 5])], expecting: .sizeMismatch)
+    try await run(exact: 3, pieces: [Data([1, 2])], expecting: .sizeMismatch)
+    try await run(exact: 3, pieces: [Data([1, 2]), Data([3, 4])], expecting: .sizeMismatch)
+    try await run(exact: 3, pieces: [Data([1, 2]), Data([3])], expecting: nil)
+    print("PASS redirect strips credentials, missing assets, truncated and oversized streams")
+  }
+
   static func privateFeed(
     app: UpdateIdentity, release: DesktopRelease, previous: Data, manifest: Data, archive: Data
   ) async throws {
@@ -97,6 +146,10 @@ enum UpdateTest {
     try publicFeed(app: app, release: release, manifest: manifest, archive: archive)
     let previous = try Data(contentsOf: releaseRoot.deletingLastPathComponent()
       .appending(path: "current/macos-reader/latest.json"))
+    try await transportTests()
+    rejected {
+      _ = try GitHubSignedUpdates.validateManifest(previous, expectedVersion: app.version, for: app)
+    }
     try await privateFeed(app: app, release: release, previous: previous, manifest: manifest, archive: archive)
     let other = channel == "macos-reader" ? "macos-qa" : "macos-reader"
     let foreign = try Data(contentsOf: releaseRoot.appending(path: other + "/latest.json"))

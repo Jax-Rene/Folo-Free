@@ -79,7 +79,7 @@ enum GitHubSignedUpdateError: Error, Equatable, Sendable {
 
 // URLSession delivers callbacks serially on its private delegate queue. Only
 // those callbacks mutate the counters. Chunks are capped before being queued.
-private final class GitHubDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class GitHubDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   let chunks: AsyncThrowingStream<Data, Error>.Continuation
   let maxBytes: Int
   let exactSize: Int?
