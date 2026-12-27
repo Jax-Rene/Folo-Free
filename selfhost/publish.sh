@@ -25,6 +25,14 @@ python3 selfhost/verify-release.py \
   --macos-zip "$work/Folo-Free-macOS.zip" \
   --apk "$work/Folo-Free-Android.apk"
 (cd "$work" && shasum -a 256 Folo-Free-Android.apk > Folo-Free-Android.apk.sha256)
-gh release upload "$draft" "$work"/Folo-Free-Android.apk{,.sha256} --clobber
+export FOLO_DESKTOP_SIGNING_KEY_FILE="${FOLO_DESKTOP_SIGNING_KEY_FILE:-$(dirname "$keys")/.desktop-signing/desktop.pem}"
+bash selfhost/sign-macos.sh "$work" "$version"
+[[ "$sha" == "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" ]]
+gh release upload "$draft" "$work"/Folo-Free-Android.apk{,.sha256} "$work/Folo-Free-macOS.json" --clobber
+# Do not promote a draft whose signed bytes have changed since verification.
+gh release download "$draft" --dir "$work/check" --pattern 'Folo-Free-*' --pattern SHA256SUMS
+for asset in Folo-Free-Server.tar.gz Folo-Free-macOS.{zip,json} Folo-Free-Android.apk{,.sha256} SHA256SUMS; do
+  cmp "$work/$asset" "$work/check/$asset"
+done
 gh release edit "$draft" --target "$sha" --tag "$version" --title "Folo Free $version" --draft=false --latest
 gh release view "$version" --json url,assets --jq '.url, .assets[].name'

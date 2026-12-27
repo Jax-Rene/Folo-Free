@@ -31,7 +31,7 @@ app.delegate = reader
   print("FAIL", stage, reader.web.url?.path ?? "-", reader.window.attachedSheet != nil)
   exit(1)
 }
-Task { @MainActor in
+@MainActor func testReader() async throws {
   await waitFor("!!document.querySelector('#password')", "login")
   let data = FileHandle.standardInput.availableData
   let input = String(decoding: data, as: UTF8.self)
@@ -65,5 +65,13 @@ Task { @MainActor in
   _ = try await reader.web.evaluateJavaScript("document.querySelector('#logout').click()")
   await waitFor("!!document.querySelector('#password')", "logout")
   exit(0)
+}
+Task { @MainActor in
+  do {
+    try await testReader()
+  } catch {
+    print("FAIL reader interaction")
+    exit(1)
+  }
 }
 app.run()

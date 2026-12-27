@@ -9,6 +9,59 @@ enum UpdateTest {
     } catch {}
   }
 
+  static func publicFeed(
+    app: UpdateIdentity, release: DesktopRelease, manifest: Data, archive: Data
+  ) throws {
+    typealias Feed = GitHubSignedUpdates
+    let tag = "v\(release.version)"
+    let root = Feed.officialRepoPrefix + "/releases"
+    let mac = GitHubReleaseAsset(
+      name: Feed.archiveAssetName, size: archive.count,
+      url: "\(root)/download/\(tag)/\(Feed.archiveAssetName)")
+    func info(_ version: String, _ page: String, _ asset: GitHubReleaseAsset) -> GitHubReleaseInfo {
+      GitHubReleaseInfo(
+        tag: tag, version: version, name: tag, url: page, publishedAt: nil, notes: "",
+        assets: GitHubReleaseAssets(android: nil, macos: asset))
+    }
+    let page = "\(root)/tag/\(tag)"
+    let endpoints = Feed.endpoints(for: info(release.version, page, mac))!
+    precondition(endpoints.archiveURL.absoluteString == mac.url)
+    precondition(Feed.endpoints(for: info("1.2.3/..", page, mac)) == nil)
+    precondition(Feed.endpoints(for: info(release.version, page + "/other", mac)) == nil)
+    let wrong = GitHubReleaseAsset(name: mac.name, size: mac.size, url: mac.url + "?next=bad")
+    precondition(Feed.endpoints(for: info(release.version, page, wrong)) == nil)
+    let asset = URL(string: "https://release-assets.githubusercontent.com/path?sig=test")!
+    func redirect(_ to: URL, _ count: Int = 0) -> URL? {
+      Feed.validateRedirect(
+        from: count == 0 ? endpoints.manifestURL : asset, statusCode: 302, to: to,
+        redirectCount: count)
+    }
+    precondition(redirect(asset) == asset && redirect(asset, 3) == nil)
+    for url in [
+      "http://release-assets.githubusercontent.com/path",
+      "https://user@objects.githubusercontent.com/path",
+      "https://objects.githubusercontent.com:443/path",
+      "https://objects.githubusercontent.com.example.org/path",
+      "https://github.com/Jax-Rene/Folo-Free/login",
+    ] {
+      precondition(redirect(URL(string: url)!) == nil)
+    }
+    try Feed.validateExpectedContentLength(-1, maxBytes: 4096, isArchive: false)
+    rejected { try Feed.validateExpectedContentLength(4097, maxBytes: 4096, isArchive: false) }
+    rejected {
+      try Feed.validateExpectedContentLength(17, maxBytes: 64, exactSize: 18, isArchive: true)
+    }
+    rejected { _ = try Feed.validateManifest(manifest, expectedVersion: "99.99.99", for: app) }
+    rejected {
+      _ = try Feed.validateManifest(Data(count: Feed.maxManifestBytes + 1),
+                                    expectedVersion: release.version, for: app)
+    }
+    let signed = try Feed.validateManifest(manifest, expectedVersion: release.version, for: app)
+    rejected { _ = try Feed.verifyArchive(Data(archive.dropLast()), release: signed, for: app) }
+    _ = try Feed.verifyArchive(archive, release: signed, for: app)
+    print("PASS GitHub release, bounded downloads, restricted redirects and signed metadata")
+  }
+
   static func main() throws {
     let args = CommandLine.arguments
     let prior = URL(fileURLWithPath: args[1])
@@ -20,6 +73,7 @@ enum UpdateTest {
     let release = try JSONDecoder().decode(DesktopRelease.self, from: manifest)
     var archive = try Data(contentsOf: folder.appending(path: release.sha256 + ".zip"))
     try release.verify(archive, for: app)
+    try publicFeed(app: app, release: release, manifest: manifest, archive: archive)
     let other = channel == "macos-reader" ? "macos-qa" : "macos-reader"
     let foreign = try Data(contentsOf: releaseRoot.appending(path: other + "/latest.json"))
     rejected { try JSONDecoder().decode(DesktopRelease.self, from: foreign).validate(app) }

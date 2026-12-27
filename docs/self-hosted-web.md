@@ -9,6 +9,7 @@
 - Android 8 及以上安装 `Folo-Free-Android.apk`。首次启动填写自己的 HTTPS 根地址。应用会先检查登录页是否与 Folo Free 兼容。登录页和连接失败页都能更换服务器。切换到不同服务器或选择「清除当前地址」会清除本机的阅读会话、网页存储和缓存。重新连接原服务器需要再次输入密码。
 - macOS 14 及以上解压 `Folo-Free-macOS.zip`，得到纯 SwiftUI 原生客户端 `Folo Free.app`（支持 Apple 芯片和 Intel，零 WebKit，支持正文边缘拖拽调宽、AI 摘要与双语翻译）。应用使用本地签名，未经 Apple 公证。旧版 WebKit 壳保留在 `apps/selfhost-mac/` 作为备用。
 - 服务端将 `Folo-Free-Server.tar.gz` 解压到独立目录，进入目录后执行 `sh selfhost/up.sh`。需要 Docker Compose v2 和 OpenSSL，Web 已预编译。升级前备份数据库，沿用原来的 Compose 项目名、配置和数据卷。
+- 从 1.1.4 开始，官方 Mac 版可在登录后自动下载并验证更新。点「更新并重启」立即切换，或正常退出时安装。关闭「自动更新」会清除待安装包，仍可手动「检查更新…」。旧版如未内置公钥，需要手动覆盖安装一次。请把应用放在可写的应用程序目录。
 - 在下载目录执行 `shasum -a 256 -c SHA256SUMS` 验证服务端和 macOS 文件，执行 `shasum -a 256 -c Folo-Free-Android.apk.sha256` 验证 APK。
 
 ## 从源码启动
@@ -100,4 +101,5 @@ FOLO_PASSWORD="$(openssl rand -hex 18)" docker compose config -q
 1. 在功能分支提交并推送，向 `main` 发起 PR。原版的部署工作流保存在 `.github/upstream-workflows`，不会主动运行。
 2. 合入前检查 Server and MCP、Web and runtime、macOS Universal、Android build and verification。运行时使用临时 Compose 项目，Android CI 使用一次性证书，测试 APK 不分发。
 3. `main` 的检查全部通过后，自动生成 `build-<提交前12位>` 发布草稿，附服务端包、Mac 包和校验文件。重跑仅更新草稿。发布不会部署或更改线上实例。
-4. 使用已登录的 GitHub CLI、JDK 21、Android SDK 36 和 Build Tools 36.0.0，在干净的 `main` 最新提交运行 `bash selfhost/publish.sh vX.Y.Z /absolute/signing/directory`。设置 JAVA_HOME 与 ANDROID_HOME。签名目录位于仓库外，含 release.p12 与 pass。脚本核对主分支提交和草稿、校验构建包、在本机签名，并在上传和公开发布前运行 `python3 selfhost/verify-release.py` 从 `Folo-Free-macOS.zip` 的 `Info.plist` 与已签名 APK 核对包名、与 `vX.Y.Z` 一致的版本号及正整数构建号，通过后再上传 APK、校验文件并公开发布；任一项不匹配都会中止发布。发版前需同步递增 `apps/selfhost-android/AndroidManifest.xml` 和 `apps/native-desktop/macos/build.sh` 中的版本号与构建号，保留原签名以支持覆盖安装。
+4. 配置 Actions 仓库变量 `FOLO_DESKTOP_PUBLIC_KEY` 为 P-256 公钥（DER SPKI、单行 Base64），私钥只存放在可信签名 Mac。发布时指定 `FOLO_DESKTOP_SIGNING_KEY_FILE` 指向私钥，默认使用 Android 签名目录同级的 `.desktop-signing/desktop.pem`。发布脚本检查公钥是否匹配，签署 CI 生成的 ZIP，上传 `Folo-Free-macOS.json`，并在公开草稿前回读核对。
+   使用已登录的 GitHub CLI、JDK 21、Android SDK 36 和 Build Tools 36.0.0，在干净的 `main` 最新提交运行 `bash selfhost/publish.sh vX.Y.Z /absolute/signing/directory`。设置 JAVA_HOME 与 ANDROID_HOME。签名目录位于仓库外，含 release.p12 与 pass。脚本核对主分支提交和草稿、校验构建包、在本机签名，并在上传和公开发布前运行 `python3 selfhost/verify-release.py` 从 `Folo-Free-macOS.zip` 的 `Info.plist` 与已签名 APK 核对包名、与 `vX.Y.Z` 一致的版本号及正整数构建号，通过后再上传 APK、校验文件并公开发布；任一项不匹配都会中止发布。发版前需同步递增 `apps/selfhost-android/AndroidManifest.xml` 和 `apps/native-desktop/macos/build.sh` 中的版本号与构建号，保留原签名以支持覆盖安装。

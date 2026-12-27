@@ -93,7 +93,12 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors -D TESTING "${updates[@]}" Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
           "$RUNNER_TEMP/test-reader" --check-sites
       - name: Build official native SwiftUI macOS universal app
+        env:
+          FOLO_DESKTOP_PUBLIC_KEY: ${{ vars.FOLO_DESKTOP_PUBLIC_KEY }}
         run: |
+          if [[ "$GITHUB_REPOSITORY" == "Jax-Rene/Folo-Free" && "$GITHUB_REF" == refs/heads/main ]]; then
+            test -n "$FOLO_DESKTOP_PUBLIC_KEY" || { echo "Missing desktop update verification key"; exit 1; }
+          fi
           xcrun swiftc -warnings-as-errors -enable-bare-slash-regex apps/native-desktop/macos/{HTMLDocument,Tests}.swift -o "$RUNNER_TEMP/html-tests"
           "$RUNNER_TEMP/html-tests"
           bash apps/native-desktop/macos/build.sh "$RUNNER_TEMP/dist"
@@ -101,6 +106,9 @@ jobs:
           lipo "$app/Contents/MacOS/FoloFree" -verify_arch arm64
           lipo "$app/Contents/MacOS/FoloFree" -verify_arch x86_64
           codesign --verify --strict --deep --all-architectures "$app"
+          if [[ -n "$FOLO_DESKTOP_PUBLIC_KEY" ]]; then
+            test "$(plutil -extract FoloUpdatePublicKey raw "$app/Contents/Info.plist")" = "$FOLO_DESKTOP_PUBLIC_KEY"
+          fi
           test ! -e "$app/Contents/Resources/Login.sh"
           if plutil -extract ReaderOrigin raw "$app/Contents/Info.plist" >/dev/null 2>&1; then exit 1; fi
           cp "$RUNNER_TEMP/dist/Folo-Free-macOS.zip" "$GITHUB_WORKSPACE/Folo-Free-macOS.zip"

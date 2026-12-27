@@ -265,10 +265,10 @@ struct AppSettingsView: View {
         .disabled(updates.checking)
         if let signed = updates.availableSignedVersion {
           HStack {
-            Text("已验证新版本 \(signed)，退出时将自动安装")
+            Text("已验证 v\(signed)，也可在下次退出时安装")
               .foregroundStyle(.orange)
             Spacer()
-            Button("退出并更新") {
+            Button(DesktopUpdates.restartTitle) {
               updates.installSignedUpdateNow()
             }
           }
