@@ -62,7 +62,28 @@ enum UpdateTest {
     print("PASS GitHub release, bounded downloads, restricted redirects and signed metadata")
   }
 
-  static func main() throws {
+  static func privateFeed(
+    app: UpdateIdentity, release: DesktopRelease, previous: Data, manifest: Data, archive: Data
+  ) async throws {
+    guard case .absent = try await DesktopSource.checkFeed(app, get: { _, _ in nil }),
+      case .current = try await DesktopSource.checkFeed(app, get: { name, size in
+        precondition(name == "latest.json" && size == nil)
+        return previous
+      })
+    else { fatalError("A valid private pin must not fall back to GitHub") }
+    guard case .available = try await DesktopSource.checkFeed(app, get: { name, size in
+      if name == "latest.json" { return manifest }
+      precondition(name == release.sha256 + ".zip" && size == archive.count)
+      return archive
+    }) else { fatalError("Private update was ignored") }
+    do {
+      _ = try await DesktopSource.checkFeed(app, get: { _, size in size == nil ? manifest : nil })
+      fatalError("A missing private package must not fall back to GitHub")
+    } catch DesktopIssue.network {}
+    print("PASS private channel precedence and missing feed handling")
+  }
+
+  static func main() async throws {
     let args = CommandLine.arguments
     let prior = URL(fileURLWithPath: args[1])
     let releaseRoot = URL(fileURLWithPath: args[2])
@@ -74,6 +95,9 @@ enum UpdateTest {
     var archive = try Data(contentsOf: folder.appending(path: release.sha256 + ".zip"))
     try release.verify(archive, for: app)
     try publicFeed(app: app, release: release, manifest: manifest, archive: archive)
+    let previous = try Data(contentsOf: releaseRoot.deletingLastPathComponent()
+      .appending(path: "current/macos-reader/latest.json"))
+    try await privateFeed(app: app, release: release, previous: previous, manifest: manifest, archive: archive)
     let other = channel == "macos-reader" ? "macos-qa" : "macos-reader"
     let foreign = try Data(contentsOf: releaseRoot.appending(path: other + "/latest.json"))
     rejected { try JSONDecoder().decode(DesktopRelease.self, from: foreign).validate(app) }

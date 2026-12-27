@@ -479,18 +479,26 @@ struct DesktopSource: Equatable, Sendable {
     return URLSession(configuration: config, delegate: NoUpdateRedirect(), delegateQueue: nil)
   }
 
-  func check(_ app: UpdateIdentity) async throws -> MacUpdate? {
+  enum FeedResult: Sendable {
+    case absent, current, available(MacUpdate)
+  }
+
+  func check(_ app: UpdateIdentity) async throws -> FeedResult {
     let client = makeSession()
     defer { client.invalidateAndCancel() }
     let root = origin.appending(path: "local/desktop-updates/" + app.channel)
-    func get(_ name: String, size: Int? = nil) async throws -> Data {
+    func get(_ name: String, _ size: Int?) async throws -> Data? {
       let url = root.appending(path: name)
       var request = URLRequest(url: url)
       request.setValue(cookie, forHTTPHeaderField: "Cookie")
+      request.setValue(size == nil ? "application/json" : "application/zip", forHTTPHeaderField: "Accept")
       request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
       let (body, res) = try await client.bytes(for: request)
       guard let response = res as? HTTPURLResponse else { throw DesktopIssue.network }
       if response.statusCode == 401 { throw DesktopIssue.signIn }
+      // A missing manifest means the server has no private channel. Never
+      // treat an invalid signature or a missing signed archive as an opt-out.
+      if size == nil && response.url == url && response.statusCode == 404 { return nil }
       let count = Int(response.expectedContentLength)
       guard response.statusCode == 200, response.url == url, count > 0,
         size.map({ count == $0 }) ?? (count <= 4096)
@@ -503,13 +511,20 @@ struct DesktopSource: Equatable, Sendable {
       guard data.count == count else { throw DesktopIssue.invalid }
       return data
     }
-    let manifest = try await get("latest.json")
+    return try await Self.checkFeed(app, get: get)
+  }
+
+  static func checkFeed(
+    _ app: UpdateIdentity, get: (String, Int?) async throws -> Data?
+  ) async throws -> FeedResult {
+    guard let manifest = try await get("latest.json", nil) else { return .absent }
     let release = try JSONDecoder().decode(DesktopRelease.self, from: manifest)
     try release.validate(app)
-    guard release.build > app.build else { return nil }
-    let package = try await get(release.sha256 + ".zip", size: release.size)
+    guard release.build > app.build else { return .current }
+    guard let package = try await get(release.sha256 + ".zip", release.size)
+    else { throw DesktopIssue.network }
     try release.verify(package, for: app)
-    return MacUpdate(release: release, archive: package)
+    return .available(MacUpdate(release: release, archive: package))
   }
 
   func checkGitHubRelease(force: Bool) async throws -> GitHubReleaseInfo? {
@@ -558,6 +573,7 @@ final class DesktopUpdates: NSObject, ObservableObject {
   private let defaults = UserDefaults.standard
   private var task: Task<Void, Never>?
   private var pending: MacUpdate?
+  private var installed = false
   private var lastCheck: Date?
   private let autoIntervalSeconds: TimeInterval = 1800
   private let dismissedGitHubTagKey = "DismissedGitHubReleaseTag"
@@ -610,12 +626,14 @@ final class DesktopUpdates: NSObject, ObservableObject {
   }
 
   func installSignedUpdateNow() {
-    guard let app, let update = pending else { return }
+    guard !installed, let app, let update = pending else { return }
     // Consume the verified update once. A failed exchange leaves the old app
     // running, and normal termination must not try to install the same build.
     cancel()
+    lastCheck = Date()
     do {
       try update.install(app)
+      installed = true
       defaults.removeObject(forKey: "ReaderUpdateIssue")
     } catch {
       message(updateTitle(
@@ -641,7 +659,12 @@ final class DesktopUpdates: NSObject, ObservableObject {
     let open = Process()
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     open.arguments = ["-n", bundle.path]
+    open.standardInput = FileHandle.nullDevice
+    open.standardOutput = FileHandle.nullDevice
+    open.standardError = FileHandle.nullDevice
     try open.run()
+    open.waitUntilExit()
+    guard open.terminationStatus == 0 else { throw DesktopIssue.permission }
   }
 
   private func message(_ text: String, ready: Bool = false) {
@@ -717,10 +740,31 @@ final class DesktopUpdates: NSObject, ObservableObject {
     }
   }
 
+  private func reportCurrent(manual: Bool) {
+    lastCheck = Date()
+    pending = nil
+    availableSignedVersion = nil
+    availableGitHubRelease = nil
+    if manual {
+      message(
+        updateTitle("已是最新版本 ", "You have the latest version ", "最新バージョンです ")
+          + currentVersion)
+    }
+  }
+
   @objc func resume() { check(manual: false) }
   @objc func manual() { check(manual: true) }
 
   func check(manual: Bool) {
+    if installed {
+      if manual {
+        message(updateTitle(
+          "更新已安装。请退出后重新打开 Folo Free。",
+          "Update installed. Quit and reopen Folo Free.",
+          "更新しました。Folo Free を終了して再度開いてください。"))
+      }
+      return
+    }
     if manual && checking {
       message(
         updateTitle(
@@ -748,20 +792,18 @@ final class DesktopUpdates: NSObject, ObservableObject {
         try Task.checkCancellation()
 
         // 1) Prefer the signed self-hosted direct-update channel when configured.
-        var signedError: Error?
         if let app {
-          do {
-            if let update = try await client.check(app) {
-              guard await source() == client, !Task.isCancelled, manual || enabled else { return }
-              stageSignedUpdate(update, manual: manual)
-              return
-            }
-          } catch DesktopIssue.signIn {
-            throw DesktopIssue.signIn
-          } catch is CancellationError {
+          let result = try await client.check(app)
+          guard await source() == client, !Task.isCancelled, manual || enabled else { return }
+          switch result {
+          case .available(let update):
+            stageSignedUpdate(update, manual: manual)
             return
-          } catch {
-            signedError = error
+          case .current:
+            reportCurrent(manual: manual)
+            return
+          case .absent:
+            break
           }
         }
 
@@ -843,20 +885,12 @@ final class DesktopUpdates: NSObject, ObservableObject {
           return
         }
 
-        lastCheck = Date()
-        pending = nil
-        availableSignedVersion = nil
-        availableGitHubRelease = nil
-        if let signedError, github == nil {
-          throw signedError
-        }
-        if manual {
-          message(
-            updateTitle("已是最新版本 ", "You have the latest version ", "最新バージョンです ")
-              + currentVersion)
-        }
+        guard github != nil else { throw DesktopIssue.network }
+        reportCurrent(manual: manual)
       } catch {
-        guard !Task.isCancelled, manual else { return }
+        guard !Task.isCancelled else { return }
+        lastCheck = Date()
+        guard manual else { return }
         if case DesktopIssue.signIn = error {
           message(
             updateTitle(
@@ -874,7 +908,7 @@ final class DesktopUpdates: NSObject, ObservableObject {
 
   @objc private func quit() {
     task?.cancel()
-    guard enabled, let app, let pending else { return }
+    guard enabled, !installed, let app, let pending else { return }
     do {
       try pending.install(app)
       defaults.removeObject(forKey: "ReaderUpdateIssue")

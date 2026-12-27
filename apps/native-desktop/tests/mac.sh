@@ -18,6 +18,7 @@ if FOLO_DESKTOP_SIGNING_KEY_FILE="$scratch/wrong/private.pem" bash selfhost/sign
 fi
 bash selfhost/sign-macos.sh "$scratch/native" "v$version"
 cmp "$scratch/native/Folo-Free-macOS.json" "$scratch/native/feed/macos-reader/latest.json"
+node apps/native-desktop/sign-release.mjs release macos-reader "$scratch/native/current" "$scratch/native/Folo-Free-macOS.zip" 0.1.0 1
 node apps/native-desktop/sign-release.mjs release macos-qa "$scratch/native/feed" "$scratch/native/Folo-Free-macOS.zip" 0.1.1 2
 xcrun swiftc -swift-version 6 -warnings-as-errors apps/native-desktop/{macos/DesktopRelease,macos/DesktopUpdates,tests/UpdateTest}.swift -o "$scratch/verify"
 for item in 'native/Folo Free.app' 'legacy/Folo Free.app'; do

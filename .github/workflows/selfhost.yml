@@ -31,6 +31,7 @@ jobs:
       - run: |
           bash -n selfhost/package-release.sh
           bash -n selfhost/publish.sh
+          bash -n selfhost/sign-macos.sh
           python3 selfhost/test/verify-release.py
           sh -n selfhost/up.sh
           for file in selfhost/public/*.js; do node --check "$file"; done
@@ -92,6 +93,9 @@ jobs:
           sh -n build.sh
           swiftc -swift-version 6 -warnings-as-errors -D TESTING "${updates[@]}" Reader.swift tests/main.swift -o "$RUNNER_TEMP/test-reader"
           "$RUNNER_TEMP/test-reader" --check-sites
+      - name: Verify updater on the release branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash apps/native-desktop/tests/mac.sh
       - name: Build official native SwiftUI macOS universal app
         env:
           FOLO_DESKTOP_PUBLIC_KEY: ${{ vars.FOLO_DESKTOP_PUBLIC_KEY }}
