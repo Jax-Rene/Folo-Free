@@ -118,6 +118,14 @@ jobs:
           codesign --verify --strict --deep --all-architectures "$app"
           if [[ -n "$FOLO_DESKTOP_PUBLIC_KEY" ]]; then
             test "$(plutil -extract FoloUpdatePublicKey raw "$app/Contents/Info.plist")" = "$FOLO_DESKTOP_PUBLIC_KEY"
+            xcrun swift -e '
+              import Foundation
+              import CryptoKit
+              guard let text = ProcessInfo.processInfo.environment["FOLO_DESKTOP_PUBLIC_KEY"],
+                    let der = Data(base64Encoded: text),
+                    let key = try? P256.Signing.PublicKey(derRepresentation: der),
+                    key.derRepresentation.base64EncodedString() == text else { exit(1) }
+            '
           fi
           test ! -e "$app/Contents/Resources/Login.sh"
           if plutil -extract ReaderOrigin raw "$app/Contents/Info.plist" >/dev/null 2>&1; then exit 1; fi

@@ -575,6 +575,7 @@ final class DesktopUpdates: NSObject, ObservableObject {
   private var pending: MacUpdate?
   private var installed = false
   private var lastCheck: Date?
+  private var resumeAfterCheck = false
   private let autoIntervalSeconds: TimeInterval = 1800
   private let dismissedGitHubTagKey = "DismissedGitHubReleaseTag"
   private let warnedInvalidGitHubTagKey = "WarnedInvalidGitHubReleaseTag"
@@ -608,6 +609,7 @@ final class DesktopUpdates: NSObject, ObservableObject {
   }
 
   func cancel() {
+    resumeAfterCheck = false
     task?.cancel()
     pending = nil
     lastCheck = nil
@@ -752,7 +754,15 @@ final class DesktopUpdates: NSObject, ObservableObject {
     }
   }
 
-  @objc func resume() { check(manual: false) }
+  @objc func resume() {
+    // Restoring a session may race the initial activation check. Coalesce
+    // activations while it is suspended, then reapply the normal throttle.
+    if checking {
+      resumeAfterCheck = true
+    } else {
+      check(manual: false)
+    }
+  }
   @objc func manual() { check(manual: true) }
 
   func check(manual: Bool) {
@@ -786,6 +796,10 @@ final class DesktopUpdates: NSObject, ObservableObject {
       defer {
         checking = false
         task = nil
+        if resumeAfterCheck {
+          resumeAfterCheck = false
+          check(manual: false)
+        }
       }
       do {
         guard let client = await source() else { throw DesktopIssue.signIn }
@@ -889,19 +903,24 @@ final class DesktopUpdates: NSObject, ObservableObject {
         reportCurrent(manual: manual)
       } catch {
         guard !Task.isCancelled else { return }
+        // No authenticated check took place. A newly restored session must
+        // be able to retry immediately, including after a 401.
+        if case DesktopIssue.signIn = error {
+          lastCheck = nil
+          if manual {
+            message(
+              updateTitle(
+                "请先登录阅读器。", "Sign in to the reader first.", "先にログインしてください。"))
+          }
+          return
+        }
         lastCheck = Date()
         guard manual else { return }
-        if case DesktopIssue.signIn = error {
-          message(
-            updateTitle(
-              "请先登录阅读器。", "Sign in to the reader first.", "先にログインしてください。"))
-        } else {
-          message(
-            updateTitle(
-              "无法获取或验证更新，当前版本可以继续使用。",
-              "Could not verify the update. You can keep using this version.",
-              "アップデートを確認できません。現在のバージョンを引き続き利用できます。"))
-        }
+        message(
+          updateTitle(
+            "无法获取或验证更新，当前版本可以继续使用。",
+            "Could not verify the update. You can keep using this version.",
+            "アップデートを確認できません。現在のバージョンを引き続き利用できます。"))
       }
     }
   }

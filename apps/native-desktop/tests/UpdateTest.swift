@@ -132,6 +132,29 @@ enum UpdateTest {
     print("PASS private channel precedence and missing feed handling")
   }
 
+  @MainActor
+  static func checkActivation() async throws {
+    let updater = DesktopUpdates()
+    var attempts = 0
+    updater.source = {
+      attempts += 1
+      return nil
+    }
+    updater.resume()
+    while updater.checking { try await Task.sleep(for: .milliseconds(5)) }
+    precondition(attempts == 1)
+    // A sign-in callback arriving after the first check must not wait 30 min.
+    updater.resume()
+    precondition(updater.checking)
+    // Additional callbacks during the same check collapse into one retry.
+    updater.resume()
+    updater.resume()
+    while updater.checking { try await Task.sleep(for: .milliseconds(5)) }
+    precondition(attempts == 3)
+    updater.cancel()
+    print("PASS startup before authentication and coalesced session restoration")
+  }
+
   static func main() async throws {
     let args = CommandLine.arguments
     let prior = URL(fileURLWithPath: args[1])
@@ -147,6 +170,7 @@ enum UpdateTest {
     let previous = try Data(contentsOf: releaseRoot.deletingLastPathComponent()
       .appending(path: "current/macos-reader/latest.json"))
     try await transportTests()
+    try await checkActivation()
     rejected {
       _ = try GitHubSignedUpdates.validateManifest(previous, expectedVersion: app.version, for: app)
     }
