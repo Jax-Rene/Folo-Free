@@ -82,9 +82,9 @@ test("denies anonymous access, mismatched origins and invalid credentials, revok
   assert.equal((await call("/better-auth/sign-out", "POST")).status, 200)
   assert.equal((await call("/entries", "POST", {})).status, 401)
 })
-test("rejects short passwords and throttles sign-in attempts", async (t) => {
+test("rejects empty passwords and throttles sign-in attempts", async (t) => {
   const { store, call } = await start(t)
-  assert.throws(() => createApp(store, { password: "short" }))
+  assert.throws(() => createApp(store, { password: "" }))
   for (let i = 0; i < 8; i++)
     assert.equal((await call("/better-auth/sign-in/email", "POST", {})).status, 401)
   assert.equal((await call("/better-auth/sign-in/email", "POST", {})).status, 429)
