@@ -6,6 +6,7 @@ import { useFeedById } from "@follow/store/feed/hooks"
 import { usePrefetchEntryTranslation } from "@follow/store/translation/hooks"
 import { useAutoMarkAsRead } from "@follow/store/unread/hooks"
 import { useHasFreeTranslationTrial, useIsLoggedIn, useUserRole } from "@follow/store/user/hooks"
+import type { BilingualEntry } from "@follow/utils/selfhost-translation"
 import { PortalProvider } from "@gorhom/portal"
 import { useQuery } from "@tanstack/react-query"
 import * as WebBrowser from "expo-web-browser"
@@ -14,14 +15,7 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ScrollView } from "react-native"
 import { View } from "react-native"
 import type { SharedValue } from "react-native-reanimated"
-import Animated, {
-  FadeInDown,
-  FadeInUp,
-  runOnJS,
-  useAnimatedReaction,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated"
+import Animated, { FadeInDown, FadeInUp, useSharedValue, withTiming } from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useColor } from "react-native-uikit-colors"
 
@@ -33,7 +27,6 @@ import {
 import { useUISettingKey } from "@/src/atoms/settings/ui"
 import { BottomTabBarHeightContext } from "@/src/components/layouts/tabbar/contexts/BottomTabBarHeightContext"
 import { SafeNavigationScrollView } from "@/src/components/layouts/views/SafeNavigationScrollView"
-import { sharedWebViewHeightAtom } from "@/src/components/native/webview/atom"
 import { EntryContentWebView } from "@/src/components/native/webview/EntryContentWebView"
 import { WebViewManager } from "@/src/components/native/webview/webview-manager"
 import { RelativeDateTime } from "@/src/components/ui/datetime/RelativeDateTime"
@@ -67,7 +60,6 @@ import { EntryAISummary } from "@/src/modules/entry-content/EntryAISummary"
 import { EntryNavigationHeader } from "@/src/modules/entry-content/EntryNavigationHeader"
 import { useEntryExternalUrl } from "@/src/modules/entry-content/external-url"
 import { usePullUpToNext } from "@/src/modules/entry-content/pull-up-navigation/use-pull-up-navigation"
-import type { BilingualEntry } from "@/src/modules/entry-content/SelfhostAI"
 import { SelfhostAI } from "@/src/modules/entry-content/SelfhostAI"
 import { EntrySplitPaneContext } from "@/src/modules/entry-split/context"
 import { usePreferredFeedTitle } from "@/src/modules/feed/feed-title"
@@ -209,10 +201,8 @@ const EntryReader = ({
 }) => {
   usePrefetchEntryDetail(entryId, isInbox)
   const [bilingual, setBilingual] = useState<BilingualEntry>()
-  const [scrollRatio, setScrollRatio] = useState(0)
   const scrollViewRef = useRef<ScrollView>(null)
   const webViewTopRef = useRef(0)
-  const webViewHeight = useAtomValue(sharedWebViewHeightAtom)
   const { reAnimatedScrollY } = use(ScreenItemContext)
   const getViewportTopInWebView = useCallback(
     () => Math.max(0, reAnimatedScrollY.value - webViewTopRef.current),
@@ -227,19 +217,6 @@ const EntryReader = ({
       scrollViewRef.current?.scrollTo({ y: nextY, animated: false })
     },
     [reAnimatedScrollY],
-  )
-  useAnimatedReaction(
-    () => {
-      const denom = Math.max(1, webViewHeight)
-      const raw = Math.max(0, Math.min(1, reAnimatedScrollY.value / denom))
-      return Math.round(raw * 20) / 20
-    },
-    (next, previous) => {
-      if (next !== previous) {
-        runOnJS(setScrollRatio)(next)
-      }
-    },
-    [webViewHeight],
   )
   const entry = useEntry(entryId, (state) => ({
     title: state.title,
@@ -311,11 +288,7 @@ const EntryReader = ({
             </ItemPressable>
             <View className="px-5">
               {isSelfhostQA ? (
-                <SelfhostAI
-                  entryId={entryId}
-                  scrollRatio={scrollRatio}
-                  onTranslation={setBilingual}
-                />
+                <SelfhostAI entryId={entryId} onTranslation={setBilingual} />
               ) : (
                 <EntryAISummary entryId={entryId} />
               )}

@@ -66,7 +66,7 @@ struct ArticleRendererView: View {
               ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                   articleHeader(row)
-                  aiToolbar(row)
+                  aiToolbar
 
                   if !store.aiError.isEmpty {
                     aiErrorBanner(store.aiError)
@@ -91,18 +91,13 @@ struct ArticleRendererView: View {
                     emptyContentView(row)
                   } else {
                     VStack(alignment: .leading, spacing: max(12, settings.lineSpacing + 6)) {
-                      ForEach(Array(parsed.blocks.enumerated()), id: \.element.id) { index, block in
+                      ForEach(parsed.blocks) { block in
                         ArticleBlockView(
                           block: block,
                           settings: settings,
                           imageCache: store.imageCache,
                           onInspectImage: { store.lightboxImage = $0 }
                         )
-                        .onAppear {
-                          store.ensureTranslationVisible(
-                            blockIndex: index,
-                            totalBlocks: parsed.blocks.count)
-                        }
                       }
                     }
                   }
@@ -289,6 +284,7 @@ struct ArticleRendererView: View {
       }
     }
     .background(Color(nsColor: .textBackgroundColor))
+    .onDisappear { store.cancelTranslation() }
   }
 
   private func articleHeader(_ row: Row) -> some View {
@@ -366,7 +362,12 @@ struct ArticleRendererView: View {
     }
   }
 
-  private func aiToolbar(_ row: Row) -> some View {
+  private var translationButtonTitle: String {
+    if store.aiRunningAction == "translation" { return "停止翻译" }
+    return activeTranslation != nil ? "收起译文" : "对照翻译"
+  }
+
+  private var aiToolbar: some View {
     HStack(spacing: 8) {
       HStack(spacing: 0) {
         Button {
@@ -432,14 +433,12 @@ struct ArticleRendererView: View {
             } else {
               Image(systemName: "character.book.closed")
             }
-            Text(activeTranslation != nil ? "收起译文" : "对照翻译")
+            Text(translationButtonTitle)
               .lineLimit(1)
-            if let prog = store.translationProgress[store.translationKey(entryId: row.id)],
-              !prog.done,
-              prog.total > 0,
-              store.visibleTranslations.contains(row.id)
+            if let response = activeTranslation, response.done == false,
+              let count = response.translatedCount, let total = response.total
             {
-              Text("\(prog.translated)/\(prog.total)")
+              Text("\(count)/\(total)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -450,6 +449,11 @@ struct ArticleRendererView: View {
         }
         .buttonStyle(.plain)
         .disabled(store.aiRunningAction != nil && store.aiRunningAction != "translation")
+
+        if activeTranslation?.done == false && store.aiRunningAction == nil {
+          Button("继续翻译") { store.continueTranslation() }
+            .padding(.trailing, 8)
+        }
 
         Divider().frame(height: 16)
 

@@ -9,8 +9,62 @@ private func check(_ condition: Bool, _ message: String) {
 
 @main
 struct FullFixture {
+  @MainActor private static func checkTranslationLoop() async throws {
+    func page(_ translated: Int, next: Int?) -> AIResponse {
+      AIResponse(
+        text: "", cached: false, title: "Title", html: "<p>Translated \(translated)</p>",
+        total: 30, translatedCount: translated, done: next == nil, nextStart: next)
+    }
+
+    // Blocks 6...8 and 15...19 are already cached. No UI scroll events are needed.
+    var starts: [Int] = []
+    var progress: [Int] = []
+    try await Reader.translateArticle { start, count in
+      check(count == 6, "Unexpected translation range size")
+      starts.append(start)
+      switch start {
+      case 0: return page(14, next: 9)
+      case 9: return page(20, next: 20)
+      case 20: return page(26, next: 26)
+      case 26: return page(30, next: nil)
+      default: throw Failure.response
+      }
+    } onProgress: { response in
+      progress.append(response.translatedCount ?? -1)
+    }
+    check(starts == [0, 9, 20, 26], "Expected exact server nextStart offsets")
+    check(progress == [14, 20, 26, 30], "Expected all ranges through the last paragraph")
+
+    var calls = 0
+    do {
+      try await Reader.translateArticle { start, count in
+        calls += 1
+        check(calls <= 2, "Repeated a stalled range")
+        return page(6, next: start + count)
+      } onProgress: { _ in
+        check(calls == 1, "Published a stale response")
+      }
+      check(false, "Accepted a stalled translation")
+    } catch Failure.response {}
+    check(calls == 2, "Unexpected requests before detecting missing progress")
+
+    let task = Task {
+      try await Reader.translateArticle { _, _ in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return page(6, next: 6)
+      } onProgress: { _ in
+        check(false, "Cancelled translation overwrote the current article")
+      }
+    }
+    do {
+      try await task.value
+      check(false, "Expected translation cancellation")
+    } catch is CancellationError {}
+  }
+
   @MainActor static func main() async {
     do {
+      try await checkTranslationLoop()
       let input = try JSONDecoder().decode(
         [String: String].self, from: FileHandle.standardInput.readDataToEndOfFile())
       let client = Reader(

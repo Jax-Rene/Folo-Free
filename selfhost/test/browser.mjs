@@ -33,11 +33,13 @@ const store = new Store(join(dir, "reader.sqlite"), async (url) => {
       ),
     }
   const [, name, , title] = source
+  // 185 paragraphs plus the title exercise 31 consecutive requests without scrolling.
+  const extra = Array.from({ length: 183 }, (_, i) => `<p>Paragraph ${i + 3}</p>`).join("")
   const xml = `<rss version="2.0"><channel><title>${title}</title><link>${
     url
   }</link><item><guid>first</guid><title>${
     title
-  } · A test article</title><description><![CDATA[<p>清晨的第一班渡轮离开了码头，海面还很平静。</p><p>我们沿着<a href="https://example.org/map">海岸线</a>往北走，看见一座白色灯塔。</p><pre><code>const distance = 12</code></pre>]]></description></item></channel></rss>`
+  } · A test article</title><description><![CDATA[<p>清晨的第一班渡轮离开了码头，海面还很平静。</p><p>我们沿着<a href="https://example.org/map">海岸线</a>往北走，看见一座白色灯塔。</p><pre><code>const distance = 12</code></pre>${extra}]]></description></item></channel></rss>`
   return {
     url,
     type: "text/xml",
@@ -63,9 +65,11 @@ const server = createApp(store, {
       ? "这是用于验证摘要展示和缓存的测试响应。"
       : JSON.stringify(
           Object.fromEntries(
-            Object.keys(JSON.parse(req.messages[1].content)).map((id, i) => [
+            Object.entries(JSON.parse(req.messages[1].content)).map(([id, text], i) => [
               id,
-              examples[i] || "Translated paragraph",
+              text.startsWith("Paragraph ")
+                ? `Translated ${text}`
+                : examples[i] || "Translated paragraph",
             ]),
           ),
         )
@@ -166,11 +170,31 @@ try {
   await expect(page.getByText(/验证摘要展示/)).toBeVisible()
   assert.equal(calls, 1)
   await shot("04-summary-mock")
+  const ranges = []
+  if (!captures) {
+    // Simulate an interrupted translation exactly after the old two-batch cutoff.
+    await page.route("**/local/ai", (route) => {
+      const { start } = route.request().postDataJSON()
+      ranges.push(start)
+      return ranges.length === 3 ? route.abort() : route.continue()
+    })
+  }
   await page.getByTestId("local-translation").click()
   await expect(page.getByText("A morning by the sea")).toBeVisible()
   const paired = page.locator('article span[lang="en"][dir="auto"]')
   if (!captures) {
-    await expect(paired).toHaveCount(2)
+    const retry = page.getByRole("alert").getByRole("button")
+    await expect(retry).toBeVisible()
+    await expect(paired).toHaveCount(11)
+    await retry.click()
+    await expect(paired).toHaveCount(185, { timeout: 30000 })
+    await expect(paired.last()).toHaveText("Translated Paragraph 185")
+    assert.deepEqual(ranges, [0, 6, 12, 0, ...Array.from({ length: 29 }, (_, i) => 12 + i * 6)])
+    assert.equal(calls, 32) // One summary and 31 batches, including the cached restart.
+    await page.unroute("**/local/ai")
+    console.log(
+      "PASS desktop long translation + interruption + resume without duplicate model calls",
+    )
     await expect(paired.first()).toHaveCSS("display", "block")
     await expect(paired.first().locator("..")).toContainText("清晨的第一班")
     await expect(paired.nth(1).locator("..")).toContainText("白色灯塔")
@@ -258,7 +282,7 @@ try {
     await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
     await expect(mobile.locator("#translation")).toHaveValue("en")
     await mobile.locator("[data-ai=translation]").click()
-    await expect(mobile.locator("#content p span[lang=en]")).toHaveCount(2)
+    await expect(mobile.locator("#content p span[lang=en]")).toHaveCount(185, { timeout: 30000 })
     await mobile.screenshot({ path: join(screens, "07-mobile.png") })
     await settingsToggle.click()
     await expect(settingsToggle).toHaveAttribute("aria-expanded", "true")
@@ -275,6 +299,15 @@ try {
     await mobile.locator("#translation").selectOption("ja")
     await expect(mobile.locator("#content span[lang]")).toHaveCount(0)
     await expect(mobile.locator("#translation")).toBeEnabled()
+    const before = calls
+    await mobile.locator("[data-ai=translation]").click()
+    const japanese = mobile.locator("#content p span[lang=ja]")
+    await expect(japanese).toHaveCount(185, { timeout: 30000 })
+    await expect(japanese.last()).toHaveText("Translated Paragraph 185")
+    assert.equal(calls - before, 31)
+    await mobile.locator("[data-ai=translation]").click()
+    await expect(japanese).toHaveCount(0)
+    console.log("PASS mobile long translation without scrolling")
     await expect(mobile.locator("#summary")).toHaveValue("zh-CN")
     // Verify narrow 320px viewport with enlarged text has no horizontal overflow
     // and keeps dialog header controls stable across favorite toggles.
