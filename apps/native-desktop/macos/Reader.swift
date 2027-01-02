@@ -493,6 +493,39 @@ final class Reader {
     return try JSONDecoder().decode(AIResponse.self, from: data)
   }
 
+  // Each response contains the merged article, including ranges cached by other readers.
+  static func translateArticle(
+    fetch: (_ start: Int, _ count: Int) async throws -> AIResponse,
+    onProgress: (AIResponse) -> Void
+  ) async throws {
+    var start = 0
+    var previousCount = 0
+    var expectedTotal: Int?
+    while true {
+      try Task.checkCancellation()
+      let response = try await fetch(start, 6)
+      try Task.checkCancellation()
+      guard response.html != nil else { throw Failure.response }
+      // Older servers return the entire article without range metadata.
+      if response.done == nil && response.total == nil && response.translatedCount == nil {
+        onProgress(response)
+        return
+      }
+      guard let total = response.total, let count = response.translatedCount,
+        let done = response.done, expectedTotal == nil || expectedTotal == total,
+        count > previousCount, count <= total, done == (count == total)
+      else { throw Failure.response }
+      onProgress(response)
+      if done { return }
+      guard let next = response.nextStart, (0..<total).contains(next), next != start else {
+        throw Failure.response
+      }
+      expectedTotal = total
+      previousCount = count
+      start = next
+    }
+  }
+
   func fetchImageData(_ urlString: String) async throws -> Data {
     let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { throw Failure.response }

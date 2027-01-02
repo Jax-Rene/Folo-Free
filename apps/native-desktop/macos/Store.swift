@@ -52,7 +52,6 @@ final class AppStore: ObservableObject {
   @Published private(set) var translationLanguage = "zh-CN"
   @Published private(set) var summaries: [String: AIResponse] = [:]
   @Published private(set) var translations: [String: AIResponse] = [:]
-  @Published private(set) var translationProgress: [String: (translated: Int, total: Int, done: Bool)] = [:]
   @Published private(set) var visibleSummaries: Set<String> = []
   @Published private(set) var visibleTranslations: Set<String> = []
   @Published private(set) var aiRunningAction: String?
@@ -65,12 +64,8 @@ final class AppStore: ObservableObject {
   private var listTask: Task<Void, Never>?
   private var entryTask: Task<Void, Never>?
   private var aiTask: Task<Void, Never>?
-  private var translationTasks: [String: [Task<Void, Never>]] = [:]
-  private var inFlightChunks: [String: Set<Int>] = [:]
-  private var completedChunks: [String: Set<Int>] = [:]
   private var bannerTask: Task<Void, Never>?
 
-  private let translationChunkSize = 6
   private let pageSize = 50
   private let lastOriginKey = "reader.lastOrigin"
 
@@ -255,7 +250,6 @@ final class AppStore: ObservableObject {
     listTask?.cancel()
     entryTask?.cancel()
     aiTask?.cancel()
-    cancelAllTranslationTasks()
     imageCache.clear()
     signedIn = false
     origin = ""
@@ -267,9 +261,6 @@ final class AppStore: ObservableObject {
     hasMoreEntries = false
     summaries = [:]
     translations = [:]
-    translationProgress = [:]
-    inFlightChunks = [:]
-    completedChunks = [:]
     visibleSummaries = []
     visibleTranslations = []
     aiPrefs = nil
@@ -421,6 +412,9 @@ final class AppStore: ObservableObject {
       loadedEntry = preview
     }
     isLoadingArticle = true
+    if visibleTranslations.contains(id) {
+      continueTranslation()
+    }
 
     entryTask = Task {
       defer { isLoadingArticle = false }
@@ -607,12 +601,10 @@ final class AppStore: ObservableObject {
       summaryLanguage = language
       if let id = selectedEntryId { visibleSummaries.remove(id) }
     } else if action == "translation" {
-      cancelAllTranslationTasks()
+      cancelTranslation()
       translationLanguage = language
-      if let id = selectedEntryId { visibleTranslations.remove(id) }
-      inFlightChunks = [:]
-      completedChunks = [:]
-      translationProgress = [:]
+      visibleTranslations.removeAll()
+      aiError = ""
     }
     do {
       let prefs = try await client.updateAIPreferences(action: action, language: language)
@@ -623,15 +615,11 @@ final class AppStore: ObservableObject {
   }
 
   func changeAIProvider(_ provider: String) async {
-    cancelAllTranslationTasks()
+    cancelTranslation()
     selectedProvider = provider
-    if let id = selectedEntryId {
-      visibleSummaries.remove(id)
-      visibleTranslations.remove(id)
-    }
-    inFlightChunks = [:]
-    completedChunks = [:]
-    translationProgress = [:]
+    if let id = selectedEntryId { visibleSummaries.remove(id) }
+    visibleTranslations.removeAll()
+    aiError = ""
     do {
       let prefs = try await client.updateAIPreferences(provider: provider)
       applyAIPreferences(prefs)
@@ -641,29 +629,15 @@ final class AppStore: ObservableObject {
     }
   }
 
-  private func cancelAllTranslationTasks() {
-    for tasks in translationTasks.values {
-      for task in tasks { task.cancel() }
-    }
-    translationTasks = [:]
-    inFlightChunks = [:]
-    if aiRunningAction == "translation" {
-      aiRunningAction = nil
-    }
-  }
-
-  private func cancelTranslationTasks(for key: String) {
-    if let tasks = translationTasks.removeValue(forKey: key) {
-      for task in tasks { task.cancel() }
-    }
-    inFlightChunks[key] = []
-    if aiRunningAction == "translation" && inFlightChunks.values.allSatisfy(\.isEmpty) {
-      aiRunningAction = nil
-    }
+  func cancelTranslation() {
+    guard aiRunningAction == "translation" else { return }
+    aiTask?.cancel()
+    aiTask = nil
+    aiRunningAction = nil
   }
 
   func toggleSummary() {
-    guard let id = selectedEntryId else { return }
+    guard let id = selectedEntryId, aiRunningAction != "translation" else { return }
     aiError = ""
     if visibleSummaries.contains(id) {
       visibleSummaries.remove(id)
@@ -678,126 +652,24 @@ final class AppStore: ObservableObject {
   }
 
   func toggleTranslation() {
-    guard let id = selectedEntryId else { return }
+    guard let id = selectedEntryId, aiRunningAction != "summary" else { return }
     aiError = ""
-    let key = translationKey(entryId: id)
-    if visibleTranslations.contains(id) {
+    if aiRunningAction == "translation" || visibleTranslations.contains(id) {
+      cancelTranslation()
       visibleTranslations.remove(id)
-      cancelTranslationTasks(for: key)
       return
     }
-    if translations[key] != nil {
-      visibleTranslations.insert(id)
-    }
-    if let prog = translationProgress[key], prog.done {
-      visibleTranslations.insert(id)
-      return
-    }
-    requestTranslationChunk(entryId: id, cacheKey: key, start: 0, isPrefetch: false)
+    continueTranslation()
   }
 
-  func ensureTranslationVisible(blockIndex: Int, totalBlocks: Int) {
-    guard let id = selectedEntryId, visibleTranslations.contains(id) else { return }
+  func continueTranslation() {
+    guard let id = selectedEntryId, aiRunningAction == nil else { return }
     let key = translationKey(entryId: id)
-    guard let prog = translationProgress[key], !prog.done, prog.total > 0, totalBlocks > 0 else {
-      return
+    if let cached = translations[key] {
+      visibleTranslations.insert(id)
+      if cached.done != false { return }
     }
-    let ratio = Double(max(0, blockIndex)) / Double(max(1, totalBlocks))
-    let targetIndex = min(prog.total - 1, Int(ratio * Double(prog.total)))
-    let chunkStart = (targetIndex / translationChunkSize) * translationChunkSize
-    requestTranslationChunk(entryId: id, cacheKey: key, start: chunkStart, isPrefetch: false)
-    let prefetchStart = chunkStart + translationChunkSize
-    if prefetchStart < prog.total {
-      requestTranslationChunk(entryId: id, cacheKey: key, start: prefetchStart, isPrefetch: true)
-    }
-  }
-
-  private func requestTranslationChunk(
-    entryId: String,
-    cacheKey: String,
-    start: Int,
-    isPrefetch: Bool
-  ) {
-    if completedChunks[cacheKey]?.contains(start) == true { return }
-    if inFlightChunks[cacheKey]?.contains(start) == true { return }
-    if let prog = translationProgress[cacheKey], prog.done { return }
-
-    var activeSet = inFlightChunks[cacheKey] ?? []
-    activeSet.insert(start)
-    inFlightChunks[cacheKey] = activeSet
-    if !isPrefetch {
-      aiRunningAction = "translation"
-      aiError = ""
-    }
-
-    let language = translationLanguage
-    let provider = selectedProvider.isEmpty ? nil : selectedProvider
-    let chunkSize = translationChunkSize
-
-    let task = Task {
-      defer {
-        var set = inFlightChunks[cacheKey] ?? []
-        set.remove(start)
-        inFlightChunks[cacheKey] = set
-        if inFlightChunks.values.allSatisfy(\.isEmpty) && aiRunningAction == "translation" {
-          aiRunningAction = nil
-        }
-      }
-      do {
-        let response = try await client.runAI(
-          entryId: entryId,
-          action: "translation",
-          language: language,
-          provider: provider,
-          start: start,
-          count: chunkSize,
-          includeTitle: true)
-        guard !Task.isCancelled else { return }
-
-        var doneSet = completedChunks[cacheKey] ?? []
-        doneSet.insert(start)
-        let total = response.total ?? 0
-        let translatedCount = response.translatedCount ?? total
-        let isDone = response.done ?? true
-        if isDone && total > 0 {
-          for idx in stride(from: 0, to: total, by: chunkSize) {
-            doneSet.insert(idx)
-          }
-        }
-        completedChunks[cacheKey] = doneSet
-        translations[cacheKey] = response
-        translationProgress[cacheKey] = (translated: translatedCount, total: total, done: isDone)
-        if selectedEntryId == entryId {
-          visibleTranslations.insert(entryId)
-        }
-
-        if !isPrefetch && !isDone && selectedEntryId == entryId && visibleTranslations.contains(entryId) {
-          let nextSequential = start + chunkSize
-          let prefetchTarget: Int? =
-            nextSequential < total
-            ? nextSequential
-            : response.nextStart.map { ($0 / chunkSize) * chunkSize }
-          if let prefetchTarget, prefetchTarget < total {
-            requestTranslationChunk(
-              entryId: entryId,
-              cacheKey: cacheKey,
-              start: prefetchTarget,
-              isPrefetch: true)
-          }
-        }
-      } catch Failure.unauthorized {
-        resetSession(message: "会话已过期，请重新登录")
-      } catch let Failure.server(message) {
-        if !Task.isCancelled && (!isPrefetch || translations[cacheKey] == nil) {
-          aiError = message
-        }
-      } catch {
-        if !Task.isCancelled && (!isPrefetch || translations[cacheKey] == nil) {
-          aiError = "AI 请求失败，请确认服务端已配置 API Key"
-        }
-      }
-    }
-    translationTasks[cacheKey, default: []].append(task)
+    runAIAction(entryId: id, action: "translation", language: translationLanguage, cacheKey: key)
   }
 
   private func runAIAction(entryId: String, action: String, language: String, cacheKey: String) {
@@ -808,30 +680,38 @@ final class AppStore: ObservableObject {
 
     aiTask = Task {
       defer {
-        if aiRunningAction == action {
+        if !Task.isCancelled {
+          aiTask = nil
           aiRunningAction = nil
         }
       }
       do {
-        let response = try await client.runAI(
-          entryId: entryId,
-          action: action,
-          language: language,
-          provider: provider)
-        guard !Task.isCancelled else { return }
-        if action == "summary" {
+        if action == "translation" {
+          try await Reader.translateArticle { start, count in
+            try await client.runAI(
+              entryId: entryId, action: action, language: language, provider: provider,
+              start: start, count: count, includeTitle: true)
+          } onProgress: { response in
+            translations[cacheKey] = response
+            visibleTranslations.insert(entryId)
+          }
+        } else {
+          let response = try await client.runAI(
+            entryId: entryId, action: action, language: language, provider: provider)
+          guard !Task.isCancelled else { return }
           summaries[cacheKey] = response
           if selectedEntryId == entryId { visibleSummaries.insert(entryId) }
-        } else {
-          translations[cacheKey] = response
-          if selectedEntryId == entryId { visibleTranslations.insert(entryId) }
         }
-      } catch Failure.unauthorized {
-        resetSession(message: "会话已过期，请重新登录")
-      } catch let Failure.server(message) {
-        if !Task.isCancelled { aiError = message }
       } catch {
-        if !Task.isCancelled { aiError = "AI 请求失败，请确认服务端已配置 API Key" }
+        guard !Task.isCancelled else { return }
+        switch error {
+        case Failure.unauthorized:
+          resetSession(message: "会话已过期，请重新登录")
+        case Failure.server(let message):
+          aiError = message
+        default:
+          aiError = action == "translation" ? "翻译中断，请重试" : "AI 请求失败，请确认服务端已配置 API Key"
+        }
       }
     }
   }

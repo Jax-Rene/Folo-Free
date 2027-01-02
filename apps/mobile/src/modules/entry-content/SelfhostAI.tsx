@@ -1,4 +1,10 @@
 import { cn } from "@follow/utils"
+import type {
+  BilingualEntry,
+  TranslationProgress,
+  TranslationResult,
+} from "@follow/utils/selfhost-translation"
+import { translateArticle } from "@follow/utils/selfhost-translation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAtom, useAtomValue } from "jotai"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -15,12 +21,6 @@ import { toast } from "@/src/lib/toast"
 
 import { useEntryContentContext } from "./ctx"
 import { EntrySummaryContent } from "./EntryAISummary"
-import {
-  getChunkStartForRatio,
-  getPendingChunksForScroll,
-  getPrefetchChunkStart,
-  SELFHOST_TRANSLATION_CHUNK_SIZE,
-} from "./selfhost-translation"
 
 type Action = "summary" | "translation"
 type AIProviderInfo = { id: string; label: string; model: string; configured: boolean }
@@ -31,41 +31,17 @@ type Languages = {
   providers?: AIProviderInfo[]
 }
 type PreferenceUpdate = { action: Action; language: string } | { provider: string }
-export type BilingualEntry = { title: string; html: string }
-type BilingualRangeEntry = BilingualEntry & {
-  total: number
-  translatedCount: number
-  done: boolean
-  nextStart: number | null
-  cached?: boolean
-}
-type TranslationState = {
-  title: string
-  html: string
-  total: number
-  translatedCount: number
-  done: boolean
-}
 
 const settingsKey = ["selfhost-ai-languages"] as const
 const settingsPath = "/local/ai-languages"
 // Darken brand orange on light surfaces for WCAG AA readability while preserving #FF5C00 in dark mode.
 const accentTextClass = "text-[#A83B00] dark:text-accent"
 
-const isAbortError = (error: unknown) =>
-  (error instanceof Error && (error.name === "AbortError" || error.name === "CanceledError")) ||
-  (typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    (error as { name?: unknown }).name === "AbortError")
-
 export const SelfhostAI = ({
   entryId,
-  scrollRatio = 0,
   onTranslation,
 }: {
   entryId: string
-  scrollRatio?: number
   onTranslation: (entry?: BilingualEntry) => void
 }) => {
   const { t } = useTranslation()
@@ -85,42 +61,11 @@ export const SelfhostAI = ({
     retry: false,
   })
 
-  const [translated, setTranslated] = useState<TranslationState | null>(null)
+  const [translated, setTranslated] = useState<TranslationProgress | null>(null)
   const [translating, setTranslating] = useState(false)
   const [translationError, setTranslationError] = useState<string | null>(null)
-
-  const completedChunksRef = useRef<Set<number>>(new Set())
-  const inFlightRef = useRef<Set<number>>(new Set())
-  const abortRef = useRef<AbortController | null>(null)
-  const sessionKeyRef = useRef<string>("")
-  const announcedShowRef = useRef<boolean>(false)
-  const scrollRatioRef = useRef<number>(scrollRatio)
-  const translatedRef = useRef<TranslationState | null>(null)
-  const onTranslationRef = useRef(onTranslation)
-
-  useEffect(() => {
-    scrollRatioRef.current = scrollRatio
-  }, [scrollRatio])
-
-  useEffect(() => {
-    translatedRef.current = translated
-  }, [translated])
-
-  useEffect(() => {
-    onTranslationRef.current = onTranslation
-  }, [onTranslation])
-
-  const resetTranslationState = useCallback(() => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    completedChunksRef.current.clear()
-    inFlightRef.current.clear()
-    announcedShowRef.current = false
-    setTranslated(null)
-    setTranslating(false)
-    setTranslationError(null)
-    onTranslationRef.current(undefined)
-  }, [])
+  const [attempt, setAttempt] = useState(0)
+  const lastTranslationRef = useRef<BilingualEntry | null>(null)
 
   const save = useMutation({
     mutationFn: (body: PreferenceUpdate) =>
@@ -128,7 +73,6 @@ export const SelfhostAI = ({
     onSuccess: (next, variables) => {
       if ("provider" in variables || variables.action === "translation") {
         setShowTranslation(false)
-        resetTranslationState()
       }
       client.setQueryData(settingsKey, next)
     },
@@ -140,21 +84,6 @@ export const SelfhostAI = ({
   const summaryLanguage = config?.preferences.summary || fallback
   const target = config?.preferences.translation || fallback
   const provider = config?.provider ?? ""
-  const sessionKey = `${entryId}|${target}|${provider}`
-
-  useEffect(() => {
-    if (sessionKeyRef.current && sessionKeyRef.current !== sessionKey) {
-      resetTranslationState()
-    }
-    sessionKeyRef.current = sessionKey
-  }, [sessionKey, resetTranslationState])
-
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort()
-      abortRef.current = null
-    }
-  }, [])
 
   const summary = useQuery({
     queryKey: ["selfhost-summary", entryId, summaryLanguage, provider],
@@ -169,138 +98,60 @@ export const SelfhostAI = ({
     retry: false,
   })
 
-  const requestChunk = useCallback(
-    async (start: number, { isPrefetch = false }: { isPrefetch?: boolean } = {}) => {
-      if (!ready || !showTranslation) return
-      if (completedChunksRef.current.has(start) || inFlightRef.current.has(start)) return
+  useEffect(() => {
+    lastTranslationRef.current = null
+    setTranslated(null)
+    setTranslationError(null)
+    onTranslation(undefined)
+  }, [entryId, onTranslation, provider, showTranslation, target])
 
-      const currentKey = sessionKeyRef.current
-      if (!abortRef.current || abortRef.current.signal.aborted) {
-        abortRef.current = new AbortController()
-      }
-      const { signal } = abortRef.current
+  useEffect(() => {
+    if (!ready || !showTranslation) {
+      setTranslating(false)
+      return
+    }
+    const controller = new AbortController()
+    const { signal } = controller
+    setTranslating(true)
+    setTranslationError(null)
+    if (!lastTranslationRef.current) toast.info(t("ai.translating"))
 
-      inFlightRef.current.add(start)
-      if (!isPrefetch) {
-        setTranslating(true)
-        setTranslationError(null)
-      }
-
-      try {
-        const res = (
-          await followClient.request<{ data: BilingualRangeEntry }>("/ai/translation", {
+    void translateArticle(
+      signal,
+      async (start, count) =>
+        (
+          await followClient.request<{ data: TranslationResult }>("/ai/translation", {
             method: "POST",
-            body: {
-              id: entryId,
-              language: target,
-              start,
-              count: SELFHOST_TRANSLATION_CHUNK_SIZE,
-              includeTitle: true,
-            },
+            body: { id: entryId, language: target, start, count, includeTitle: true },
             timeout: 90000,
             signal,
           })
-        ).data
-
-        if (signal.aborted || sessionKeyRef.current !== currentKey) return
-
-        completedChunksRef.current.add(start)
-        if (res.done) {
-          for (let i = 0; i < res.total; i += SELFHOST_TRANSLATION_CHUNK_SIZE) {
-            completedChunksRef.current.add(i)
-          }
+        ).data,
+      (result) => {
+        if ("total" in result) setTranslated(result)
+        const { title, html } = result
+        if (
+          lastTranslationRef.current?.html !== html ||
+          lastTranslationRef.current?.title !== title
+        ) {
+          lastTranslationRef.current = { title, html }
+          onTranslation(lastTranslationRef.current)
         }
-
-        const nextState: TranslationState = {
-          title: res.title,
-          html: res.html,
-          total: res.total,
-          translatedCount: res.translatedCount,
-          done: res.done,
-        }
-        const shouldNotify =
-          translatedRef.current?.html !== res.html || translatedRef.current?.title !== res.title
-        setTranslated(nextState)
-        if (shouldNotify) {
-          onTranslationRef.current({ title: res.title, html: res.html })
-        }
-        setTranslationError(null)
-
-        if (!res.done && !isPrefetch) {
-          const prefetchStart = getPrefetchChunkStart(start, res.total, res.nextStart)
-          if (
-            prefetchStart !== null &&
-            prefetchStart > start &&
-            !completedChunksRef.current.has(prefetchStart) &&
-            !inFlightRef.current.has(prefetchStart)
-          ) {
-            void requestChunk(prefetchStart, { isPrefetch: true })
-          }
-        }
-      } catch (error) {
-        if (signal.aborted || isAbortError(error) || sessionKeyRef.current !== currentKey) return
+      },
+    )
+      .catch((error: unknown) => {
+        if (signal.aborted) return
         const message = error instanceof Error ? error.message : ""
-        if (!isPrefetch || !translatedRef.current) {
-          const fallbackMessage = t("ai.translation_error")
-          const fullMessage = message ? `${fallbackMessage} (${message})` : fallbackMessage
-          setTranslationError(fullMessage)
-          toast.error(fullMessage)
-        }
-      } finally {
-        inFlightRef.current.delete(start)
-        if (sessionKeyRef.current === currentKey && inFlightRef.current.size === 0) {
-          setTranslating(false)
-        }
-      }
-    },
-    [entryId, ready, showTranslation, t, target],
-  )
-
-  useEffect(() => {
-    if (!showTranslation) {
-      announcedShowRef.current = false
-      abortRef.current?.abort()
-      abortRef.current = null
-      inFlightRef.current.clear()
-      setTranslating(false)
-      onTranslationRef.current(undefined)
-      return
-    }
-    if (!ready) return
-
-    const existing = translatedRef.current
-    if (existing) {
-      onTranslationRef.current({ title: existing.title, html: existing.html })
-      if (!existing.done) {
-        const start = getChunkStartForRatio(scrollRatioRef.current, existing.total)
-        void requestChunk(start)
-      }
-      return
-    }
-
-    if (!announcedShowRef.current) {
-      announcedShowRef.current = true
-      toast.info(t("ai.translating"))
-    }
-    void requestChunk(0)
-  }, [ready, requestChunk, showTranslation, t])
-
-  useEffect(() => {
-    if (!showTranslation || !ready || !translated || translated.done || translated.total <= 0) {
-      return
-    }
-    const timer = setTimeout(() => {
-      const { visible, prefetch } = getPendingChunksForScroll(
-        scrollRatio,
-        translated.total,
-        completedChunksRef.current,
-        inFlightRef.current,
-      )
-      if (visible !== null) void requestChunk(visible)
-      if (prefetch !== null) void requestChunk(prefetch, { isPrefetch: true })
-    }, 150)
-    return () => clearTimeout(timer)
-  }, [ready, requestChunk, scrollRatio, showTranslation, translated])
+        const fallbackMessage = t("ai.translation_error")
+        const fullMessage = message ? `${fallbackMessage} (${message})` : fallbackMessage
+        setTranslationError(fullMessage)
+        toast.error(fullMessage)
+      })
+      .finally(() => {
+        if (!signal.aborted) setTranslating(false)
+      })
+    return () => controller.abort()
+  }, [attempt, entryId, onTranslation, provider, ready, showTranslation, t, target])
 
   const options = [
     { label: t("ai.language_default"), value: "" },
@@ -316,14 +167,7 @@ export const SelfhostAI = ({
     "AI"
   const busy = !ready || save.isPending
 
-  const retryTranslation = () => {
-    const start =
-      translated && translated.total > 0
-        ? getChunkStartForRatio(scrollRatioRef.current, translated.total)
-        : 0
-    completedChunksRef.current.delete(start)
-    void requestChunk(start)
-  }
+  const retryTranslation = () => setAttempt((current) => current + 1)
 
   const { width: windowWidth, fontScale } = useWindowDimensions()
   const useSystemFontScaling = useUISettingKey("useSystemFontScaling")

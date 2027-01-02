@@ -18,7 +18,6 @@ const listRows = new Map()
 const activeMutations = new Map()
 let aiRequest
 let translationAbort
-let translationState
 const translationChunkSize = 6
 function setChildren(parent, nodes) {
   while (parent.firstChild) parent.removeChild(parent.firstChild)
@@ -323,87 +322,97 @@ function resetAI(button) {
 function cancelTranslation() {
   if (translationAbort) translationAbort.abort()
   translationAbort = undefined
-  translationState = undefined
 }
-async function requestTranslationChunk(start, isPrefetch = false) {
-  if (!translationState || !current || translationState.id !== current.item.entries.id) return
-  const state = translationState
-  if (state.done || state.completed.has(start) || state.inFlight.has(start)) return
-  if (!translationAbort || translationAbort.isAborted()) {
-    translationAbort = createAbortHandle()
-  }
-  const abortHandle = translationAbort
-  state.inFlight.add(start)
-  if (!isPrefetch) {
-    setOutput(state.total ? `正在生成… (${state.translatedCount}/${state.total})` : "正在生成…")
-  }
-  try {
-    const result = await request(
-      "/local/ai",
-      "POST",
-      {
-        id: state.id,
-        action: "translation",
-        language: $("#translation").value || "zh-CN",
-        provider: selectedProvider(),
-        start,
-        count: translationChunkSize,
-        includeTitle: true,
-      },
-      abortHandle.signal,
-    )
-    if (abortHandle.isAborted() || translationState !== state) return
-    state.completed.add(start)
-    if (result.done) {
-      for (let i = 0; i < result.total; i += translationChunkSize) state.completed.add(i)
-    }
-    state.total = result.total
-    state.translatedCount = result.translatedCount
-    state.done = result.done
-    const scrollTop = dialog.scrollTop
-    $("#translated-title").textContent = result.title
-    // Server combines sanitized article markup with escaped plain-text translations.
-    $("#content").innerHTML = result.html
-    dialog.scrollTop = scrollTop
-    const trButton = document.querySelector("[data-ai=translation]")
-    if (trButton) trButton.setAttribute("aria-pressed", "true")
-    setOutput("")
-    if (!isPrefetch && !result.done) {
-      const nextSequential = start + translationChunkSize
-      const prefetchStart =
-        nextSequential < result.total
-          ? nextSequential
-          : result.nextStart !== null
-            ? Math.floor(result.nextStart / translationChunkSize) * translationChunkSize
-            : null
-      if (prefetchStart !== null && prefetchStart < result.total) {
-        void requestTranslationChunk(prefetchStart, true)
+// The server returns cumulative HTML. Anchor the visible original block when earlier text grows.
+function renderTranslation(result) {
+  const content = $("#content")
+  const selector = "p,h1,h2,h3,h4,h5,h6,li,dt,dd,pre,tr,figcaption,img"
+  const top = $("dialog header").getBoundingClientRect().bottom
+  let index = -1
+  let before
+  if (content.getBoundingClientRect().top < top) {
+    const blocks = content.querySelectorAll(selector)
+    for (let i = 0; i < blocks.length; i++) {
+      const rect = blocks[i].getBoundingClientRect()
+      if (rect.bottom > top) {
+        index = i
+        before = rect.top
+        break
       }
     }
-  } catch (e) {
-    if (!abortHandle.isAborted() && translationState === state && !isPrefetch) {
-      setOutput(errorText(e), true)
-    }
-  } finally {
-    state.inFlight.delete(start)
+  }
+  setOutput(result.done ? "" : `正在翻译… (${result.translatedCount}/${result.total})`)
+  $("#translated-title").textContent = result.title
+  // Server combines sanitized article markup with escaped plain-text translations.
+  content.innerHTML = result.html
+  if (index >= 0) {
+    const anchor = content.querySelectorAll(selector)[index]
+    if (anchor) dialog.scrollTop += anchor.getBoundingClientRect().top - before
   }
 }
-dialog.addEventListener(
-  "scroll",
-  () => {
-    if (!translationState || translationState.done || !translationState.total) return
-    const maxScroll = Math.max(1, dialog.scrollHeight - dialog.clientHeight)
-    const ratio = Math.max(0, Math.min(1, dialog.scrollTop / maxScroll))
-    const index = Math.min(translationState.total - 1, Math.floor(ratio * translationState.total))
-    const chunkStart = Math.floor(index / translationChunkSize) * translationChunkSize
-    void requestTranslationChunk(chunkStart, false)
-    const prefetchStart = chunkStart + translationChunkSize
-    if (prefetchStart < translationState.total) {
-      void requestTranslationChunk(prefetchStart, true)
+async function translateArticle(button) {
+  cancelTranslation()
+  const handle = createAbortHandle()
+  translationAbort = handle
+  const target = current
+  const token = openToken
+  const language = $("#translation").value || "zh-CN"
+  const provider = selectedProvider()
+  const active = () => !handle.isAborted() && isActiveArticle(target, token) && dialog.open
+  let start = 0
+  let translated = 0
+  let total
+  button.setAttribute("aria-pressed", "true")
+  setOutput("正在翻译…")
+  try {
+    while (active()) {
+      const result = await request(
+        "/local/ai",
+        "POST",
+        {
+          id: target.item.entries.id,
+          action: "translation",
+          language,
+          provider,
+          start,
+          count: translationChunkSize,
+          includeTitle: true,
+        },
+        handle.signal,
+      )
+      if (!active()) return
+      const { nextStart, translatedCount, done } = result
+      if (total === undefined) total = result.total
+      if (
+        !Number.isSafeInteger(total) ||
+        total !== result.total ||
+        !Number.isSafeInteger(translatedCount) ||
+        translatedCount <= translated ||
+        translatedCount > total ||
+        done !== (translatedCount === total) ||
+        (!done &&
+          (!Number.isSafeInteger(nextStart) ||
+            nextStart === start ||
+            nextStart < 0 ||
+            nextStart >= total))
+      ) {
+        throw new Error("翻译进度异常，请重试。")
+      }
+      translated = translatedCount
+      renderTranslation(result)
+      if (done) return
+      start = nextStart
     }
-  },
-  { passive: true },
-)
+  } catch (e) {
+    if (active()) {
+      button.setAttribute("aria-pressed", "false")
+      const resume = translated ? ` 已翻译 ${translated}/${total}，点“对照翻译”继续。` : ""
+      setOutput(errorText(e) + resume, true)
+    }
+  } finally {
+    if (translationAbort === handle) translationAbort = undefined
+  }
+}
 async function loadLanguages() {
   const target = current
   disableAI(true)
@@ -421,6 +430,7 @@ async function loadLanguages() {
       }
       providerSelect.value = activeProvider
       providerSelect.onchange = async () => {
+        if (translationAbort) resetAI($("[data-ai=translation]"))
         disableAI(true)
         setOutput("")
         try {
@@ -446,6 +456,7 @@ async function loadLanguages() {
       for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code))
       select.value = preferences[action]
       select.onchange = async () => {
+        if (action === "translation" && translationAbort) resetAI(button)
         disableAI(true)
         setOutput("")
         try {
@@ -474,19 +485,7 @@ for (const button of aiButtons) {
     setOutput("")
     if (button.getAttribute("aria-pressed") === "true") return resetAI(button)
     const action = button.dataset.ai
-    if (action === "translation") {
-      cancelTranslation()
-      translationState = {
-        id: current.item.entries.id,
-        completed: new Set(),
-        inFlight: new Set(),
-        total: 0,
-        translatedCount: 0,
-        done: false,
-      }
-      await requestTranslationChunk(0, false)
-      return
-    }
+    if (action === "translation") return translateArticle(button)
     const target = current
     const token = openToken
     if (aiRequest) aiRequest.abort()
